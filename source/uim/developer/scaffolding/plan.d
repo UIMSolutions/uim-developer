@@ -21,6 +21,10 @@ bool validProjectName(string name) pure nothrow @nogc {
 
 ProjectPlan planProject(string kind, string name) {
     enforce(validProjectName(name), "Project name must be lowercase ASCII, start with a letter, and contain only letters, digits or hyphens");
+    if (kind == "service") {
+        import uim.developer.scaffolding.service : servicePlan;
+        return servicePlan(name);
+    }
     enforce(kind == "library" || kind == "application", "Unsupported project kind: " ~ kind);
     auto moduleName = name.replace("-", "_");
     auto target = kind == "library" ? "library" : "executable";
@@ -55,5 +59,6 @@ unittest {
     assert(plan.files[$-1].path == "source/project_my_lib/package.d");
     assert(plan.files[$-1].content.canFind("module project_my_lib;"));
     assert(planProject("application", "my-app").files[$-1].path == "source/app.d");
-    assertThrown(planProject("service", "test"));
+    assert(planProject("service", "test").files.length >= 10);
+    assertThrown(planProject("unknown", "test"));
 }

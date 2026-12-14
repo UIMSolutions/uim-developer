@@ -1,0 +1,3 @@
+# Service template 0.2 (increment)
+
+Generate via uim new service NAME. Validated project name and deterministic built-in template; existing writer refuses existing root. Domain/application independent of vibe.d. HTTP adapter composes a fresh in-memory repository per request. Example read-only REST, loopback by default; container binds all interfaces. Health and readiness are demonstration probes, not dependency checks. CI builds/tests generated service and checks HTTP responses. Containerfile uses Debian package sources and is not yet a reproducible or tested image; do not treat as production-ready. Tabler UI, AIS integration, persistence and authorization deferred. No new dependency for developer CLI.
