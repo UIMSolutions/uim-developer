@@ -85,3 +85,16 @@ jobs:
           cmp assets/tabler.min.css served.css
           curl -fsS http://127.0.0.1:18081/assets/tabler.min.js -o served.js
           cmp assets/tabler.min.js served.js
+          url=http://127.0.0.1:18081
+          curl -fsS "$url/items/new" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test -n "$token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d 'id=test&name=Test' "$url/items/create")" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$token" --data-urlencode 'id=test' --data-urlencode 'name=Test item' "$url/items/create")" = 303
+          curl -fsS "$url/api/v1/items" | grep -q 'Test item'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test&name=Duplicate" "$url/items/create")" = 409
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test&name=Updated" "$url/items/update")" = 303
+          curl -fsS "$url/items/test" | grep -q 'Updated'
+          curl -fsS "$url/items/test/delete" | grep -q 'Confirm deletion'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test" "$url/items/delete")" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/items/test")" = 404

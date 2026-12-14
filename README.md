@@ -38,4 +38,4 @@ Built-in deterministic templates; no network or dependency installation. Names a
 
 ## Offline Tabler webapp
 
-`uim new webapp my-webapp [--dry-run]` extends the service template with a responsive dashboard, read-only item detail and local Tabler 1.7.3 CSS/JS embedded at build time. Assets and MIT license are copied into generated projects. No runtime CDN, no CRUD or authentication yet. First DUB build still needs dependencies. See [webapp architecture](docs/architecture/webapp-template.md).
+`uim new webapp my-webapp [--dry-run]` extends the service template with a responsive dashboard, read-only item detail and local Tabler 1.7.3 CSS/JS embedded at build time. Assets and MIT license are copied into generated projects. No runtime CDN. CRUD and search now supported; local single-user demo only, no authentication or durable persistence. First DUB build still needs dependencies. See [webapp architecture](docs/architecture/webapp-template.md).

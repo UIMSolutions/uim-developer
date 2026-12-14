@@ -108,5 +108,7 @@ unittest {
     assert(layout("Test", "Body").length > 100);
 }
 END");
+    import uim.developer.scaffolding.crud : extendCrud;
+    extendCrud(plan, ns);
     return plan;
 }
