@@ -30,3 +30,18 @@ jobs:
           rc=0
           ./bin/uim unknown || rc=$?
           test "$rc" -eq 2
+      - name: Generated project integration tests
+        run: |
+          cli="$PWD/bin/uim"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          "$cli" new library sample-lib --dry-run
+          test ! -e sample-lib
+          "$cli" new library sample-lib
+          "$cli" new application sample-app
+          rc=0
+          "$cli" new library sample-lib || rc=$?
+          test "$rc" -eq 1
+          (cd sample-lib && dub build --compiler="$DC" && dub test --compiler="$DC")
+          (cd sample-app && dub build --compiler="$DC" && dub test --compiler="$DC" && ./build/sample-app)

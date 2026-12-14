@@ -1,0 +1,3 @@
+# Scaffolding 0.2
+
+Plan generation is separate from filesystem writing. The CLI creates a deterministic file plan from embedded templates. Only library and application are supported. No external dependencies, network, shell execution or template evaluation. Names and relative path segments validated; duplicate paths rejected. Exclusive root creation prevents overwriting an existing project. This is not a security sandbox against concurrent changes inside a shared writable directory. Partial writes may remain on errors; no automatic deletion. Dry run prints planned paths without writing. CI builds/tests both generated projects. External templates, service and Neko scaffolds deferred.

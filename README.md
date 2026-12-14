@@ -4,7 +4,7 @@
 
 Native developer toolchain for UIM and Neko applications. Offline-first, modular and independent of application runtime infrastructure.
 
-## Bootstrap 0.1.0 (development)
+## Project scaffolding 0.2.0 (development)
 
 Requires DUB and LDC or DMD. No external DUB dependencies.
 
@@ -18,6 +18,16 @@ dub test --compiler=ldc2
 
 Implemented: help, version, POSIX doctor (PATH/executable inspection, no subprocesses or network). Exit codes: 0 success, 1 environment check failed, 2 invalid command or arguments. Doctor does not verify compiler versions or actual compilation.
 
-Planned: project scaffolding, local templates, code generation, architecture checks, Neko developer kit, workspace and plugins. See [architecture](docs/architecture/reference-architecture.md).
+Planned: external local templates, code generation, architecture checks, Neko developer kit, workspace and plugins. See [architecture](docs/architecture/reference-architecture.md).
 
 Apache-2.0. No release published yet.
+
+## Generate a project
+
+```sh
+./bin/uim new library my-library --dry-run
+./bin/uim new library my-library
+./bin/uim new application my-app
+```
+
+Built-in deterministic templates; no network or dependency installation. Names are lowercase ASCII letters, digits and hyphens, beginning with a letter. New directory only; no overwrite or force option. Library module prefix is project_. Dry-run does not touch the filesystem. On write failure a partial newly created directory may remain; inspect it before removing. Use a trusted parent directory, not a concurrently modified shared directory. Exit 1 also indicates filesystem errors.
