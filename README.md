@@ -31,3 +31,7 @@ Apache-2.0. No release published yet.
 ```
 
 Built-in deterministic templates; no network or dependency installation. Names are lowercase ASCII letters, digits and hyphens, beginning with a letter. New directory only; no overwrite or force option. Library module prefix is project_. Dry-run does not touch the filesystem. On write failure a partial newly created directory may remain; inspect it before removing. Use a trusted parent directory, not a concurrently modified shared directory. Exit 1 also indicates filesystem errors.
+
+## vibe.d service template
+
+`uim new service my-service [--dry-run]` generates a read-only clean-hexagonal example using vibe-d ~>0.10.7 (0.10.x). Generator remains offline; dependency resolution/build needs cache or mirror. Includes health/readiness/items routes, environment settings, tests, CI and a preliminary Containerfile (image build not verified by CI). No production security or database.

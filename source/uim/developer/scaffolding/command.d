@@ -4,11 +4,11 @@ import uim.developer.scaffolding.plan : planProject;
 import uim.developer.scaffolding.writer : writeProject;
 
 CommandResult newProject(string[] args) {
-    enum usage = "Usage: uim new <library|application> <name> [--dry-run]\n";
+    enum usage = "Usage: uim new <library|application|service> <name> [--dry-run]\n";
     if (args.length < 2 || args.length > 3 || (args.length == 3 && args[2] != "--dry-run"))
         return CommandResult(2, "", usage);
     import uim.developer.scaffolding.plan : validProjectName;
-    if (!validProjectName(args[1]) || (args[0] != "library" && args[0] != "application"))
+    if (!validProjectName(args[1]) || (args[0] != "library" && args[0] != "application" && args[0] != "service"))
         return CommandResult(2, "", usage ~ "Invalid project kind or name\n");
     auto plan = planProject(args[0], args[1]);
     string report = "";

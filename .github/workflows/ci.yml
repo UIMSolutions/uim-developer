@@ -45,3 +45,19 @@ jobs:
           test "$rc" -eq 1
           (cd sample-lib && dub build --compiler="$DC" && dub test --compiler="$DC")
           (cd sample-app && dub build --compiler="$DC" && dub test --compiler="$DC" && ./build/sample-app)
+          "$cli" new service sample-service --dry-run
+          test ! -e sample-service
+          "$cli" new service sample-service
+          cd sample-service
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          UIM_PORT=18080 ./build/service > service.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$work"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/health | grep -q '"ok"'
+          curl -fsS http://127.0.0.1:18080/ready | grep -q '"ready"'
+          curl -fsS http://127.0.0.1:18080/api/v1/items | grep -q '"demo"'
