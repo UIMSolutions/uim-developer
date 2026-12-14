@@ -1,24 +1,16 @@
-# Compiled Object files
+.dub/
+bin/
+build/
 *.o
 *.obj
-
-# Compiled Dynamic libraries
 *.so
 *.dylib
 *.dll
-
-# Compiled Static libraries
 *.a
 *.lib
-
-# Executables
 *.exe
-
-# DUB
-.dub
+*.lst
+*-test-*
 docs.json
 __dummy.html
-docs/
-
-# Code coverage
-*.lst
+/docs/generated/
