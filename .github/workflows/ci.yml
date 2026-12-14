@@ -85,3 +85,49 @@ jobs:
           cmp assets/tabler.min.css served.css
           curl -fsS http://127.0.0.1:18081/assets/tabler.min.js -o served.js
           cmp assets/tabler.min.js served.js
+          url=http://127.0.0.1:18081
+          curl -fsS "$url/items/new" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test -n "$token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d 'id=test&name=Test' "$url/items/create")" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$token" --data-urlencode 'id=test' --data-urlencode 'name=Test item' "$url/items/create")" = 303
+          curl -fsS "$url/api/v1/items" | grep -q 'Test item'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test&name=Duplicate" "$url/items/create")" = 409
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test&name=Updated" "$url/items/update")" = 303
+          curl -fsS "$url/items/test" | grep -q 'Updated'
+          curl -fsS "$url/items/test/delete" | grep -q 'Confirm deletion'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test" "$url/items/delete")" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/items/test")" = 404
+          kill "$pid"
+          wait "$pid" || true
+          cd "$work"
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev
+          "$cli" new webapp sample-sqlite --database sqlite --dry-run
+          test ! -e sample-sqlite
+          "$cli" new webapp sample-sqlite --database sqlite
+          cd sample-sqlite
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          export UIM_DB_PATH="$PWD/test.sqlite3" UIM_PORT=18082
+          url=http://127.0.0.1:18082
+          ./build/service > sqlite.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/items/new" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test -n "$token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$token" --data-urlencode 'id=persistent' --data-urlencode "name=O'Brien" "$url/items/create")" = 303
+          kill "$pid"
+          wait "$pid" || true
+          ./build/service >> sqlite.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/api/v1/items" | grep -q 'persistent'
+          test -s "$UIM_DB_PATH"

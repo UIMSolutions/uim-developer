@@ -19,11 +19,17 @@ bool validProjectName(string name) pure nothrow @nogc {
     return name[$-1] != '-';
 }
 
-ProjectPlan planProject(string kind, string name) {
+ProjectPlan planProject(string kind, string name, string database = "memory") {
+    enforce(database == "memory" || (kind == "webapp" && database == "sqlite"), "Unsupported database for project kind");
     enforce(validProjectName(name), "Project name must be lowercase ASCII, start with a letter, and contain only letters, digits or hyphens");
     if (kind == "webapp") {
         import uim.developer.scaffolding.webapp : webappPlan;
-        return webappPlan(name);
+        auto plan = webappPlan(name);
+        if (database == "sqlite") {
+            import uim.developer.scaffolding.sqlite : extendSQLite;
+            extendSQLite(plan, "project_" ~ name.replace("-", "_"));
+        }
+        return plan;
     }
     if (kind == "service") {
         import uim.developer.scaffolding.service : servicePlan;
