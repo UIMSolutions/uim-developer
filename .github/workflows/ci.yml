@@ -1,0 +1,32 @@
+name: Developer CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [ldc-latest, dmd-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dlang-community/setup-dlang@v2
+        with:
+          compiler: ${{ matrix.compiler }}
+      - name: Build and unit tests
+        run: |
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+      - name: CLI smoke tests
+        run: |
+          ./bin/uim --help
+          ./bin/uim --version
+          ./bin/uim doctor
+          rc=0
+          ./bin/uim unknown || rc=$?
+          test "$rc" -eq 2
