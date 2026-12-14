@@ -1,0 +1,3 @@
+# SQLite webapp template
+
+Generate with --database sqlite. Domain and application ports unchanged; generated HTTP and UI use SQLiteItems. Native SQLite C ABI, no new DUB dependency. Per-operation connection and finalized prepared statements, bound text, atomic single-statement writes, primary-key uniqueness, 5-second busy timeout. Schema initialized before listener startup; empty initial database, no reseed. Local filesystem, synchronous calls, no migrations beyond CREATE TABLE IF NOT EXISTS, no encryption, no backup automation, no database authentication. Use protected file permissions and a trusted directory. Containerfile adds SQLite packages and /data volume; image unverified. CI includes restart persistence and adapter tests. PostgreSQL deferred.
