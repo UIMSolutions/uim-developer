@@ -61,3 +61,27 @@ jobs:
           curl -fsS http://127.0.0.1:18080/health | grep -q '"ok"'
           curl -fsS http://127.0.0.1:18080/ready | grep -q '"ready"'
           curl -fsS http://127.0.0.1:18080/api/v1/items | grep -q '"demo"'
+          kill "$pid"
+          wait "$pid" || true
+          cd "$work"
+          "$cli" new webapp sample-webapp --dry-run
+          test ! -e sample-webapp
+          "$cli" new webapp sample-webapp
+          cd sample-webapp
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          UIM_PORT=18081 ./build/service > webapp.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18081/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18081/ -o dashboard.html
+          grep -q 'Dashboard' dashboard.html
+          grep -q 'Example item' dashboard.html
+          grep -q '/assets/tabler.min.css' dashboard.html
+          curl -fsS http://127.0.0.1:18081/items/demo | grep -q 'Item details'
+          curl -fsS http://127.0.0.1:18081/assets/tabler.min.css -o served.css
+          cmp assets/tabler.min.css served.css
+          curl -fsS http://127.0.0.1:18081/assets/tabler.min.js -o served.js
+          cmp assets/tabler.min.js served.js

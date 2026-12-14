@@ -7,3 +7,5 @@ targetName "uim"
 targetPath "bin"
 sourcePaths "source"
 importPaths "source"
+
+stringImportPaths "resources/vendor/tabler"

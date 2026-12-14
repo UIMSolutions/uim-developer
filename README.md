@@ -35,3 +35,7 @@ Built-in deterministic templates; no network or dependency installation. Names a
 ## vibe.d service template
 
 `uim new service my-service [--dry-run]` generates a read-only clean-hexagonal example using vibe-d ~>0.10.7 (0.10.x). Generator remains offline; dependency resolution/build needs cache or mirror. Includes health/readiness/items routes, environment settings, tests, CI and a preliminary Containerfile (image build not verified by CI). No production security or database.
+
+## Offline Tabler webapp
+
+`uim new webapp my-webapp [--dry-run]` extends the service template with a responsive dashboard, read-only item detail and local Tabler 1.7.3 CSS/JS embedded at build time. Assets and MIT license are copied into generated projects. No runtime CDN, no CRUD or authentication yet. First DUB build still needs dependencies. See [webapp architecture](docs/architecture/webapp-template.md).

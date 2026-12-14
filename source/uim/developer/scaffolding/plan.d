@@ -21,6 +21,10 @@ bool validProjectName(string name) pure nothrow @nogc {
 
 ProjectPlan planProject(string kind, string name) {
     enforce(validProjectName(name), "Project name must be lowercase ASCII, start with a letter, and contain only letters, digits or hyphens");
+    if (kind == "webapp") {
+        import uim.developer.scaffolding.webapp : webappPlan;
+        return webappPlan(name);
+    }
     if (kind == "service") {
         import uim.developer.scaffolding.service : servicePlan;
         return servicePlan(name);
@@ -60,5 +64,6 @@ unittest {
     assert(plan.files[$-1].content.canFind("module project_my_lib;"));
     assert(planProject("application", "my-app").files[$-1].path == "source/app.d");
     assert(planProject("service", "test").files.length >= 10);
+    assert(planProject("webapp", "test").files.length > planProject("service", "test").files.length);
     assertThrown(planProject("unknown", "test"));
 }
