@@ -45,13 +45,13 @@ END"));
             file.content = file.content.replace("initializeDatabase, databasePath;", "initializeDatabase, databasePath, sqliteReady;");
             if (database == "postgres")
                 file.content = file.content.replace("PostgresItems, initializePostgres;", "PostgresItems, initializePostgres, postgresReady;");
-            file.content ~= "
+            file.content ~= `
 bool persistenceReady() {
     if (selectedBackend == "sqlite") return sqliteReady(selectedPath);
-";
+`;
             if (database == "postgres")
-                file.content ~= "    if (selectedBackend == "postgres") return postgresReady();
-";
+                file.content ~= `    if (selectedBackend == "postgres") return postgresReady();
+`;
             file.content ~= "    return true;
 }
 ";
