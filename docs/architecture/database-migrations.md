@@ -1,0 +1,5 @@
+# Database migration baseline
+
+SQLite-generated webapps contain a repository factory. UIM_DATABASE is read once at process startup; sqlite is default, memory is supported. UIM_DB_PATH applies to SQLite only. Memory-only generated projects remain independent of SQLite.
+
+Schema version 1 adopts the original items table via CREATE TABLE IF NOT EXISTS (assumes the original generated schema, not arbitrary external databases). Version 2 creates a name index. PRAGMA user_version stores the committed schema version. BEGIN IMMEDIATE serializes migration writers before reading the version; all pending statements and version markers commit together, rollback on failure. Reject gaps and newer versions. Trusted, compiled, single-statement migrations only. No checksum ledger, downgrade, arbitrary legacy schema validation, PostgreSQL, online migrations, backup orchestration or general transaction manager yet. Back up before upgrade. SQLite accesses remain synchronous. Tests exercise legacy adoption, rollback and newer-schema rejection.
