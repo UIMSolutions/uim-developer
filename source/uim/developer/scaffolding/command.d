@@ -4,7 +4,7 @@ import uim.developer.scaffolding.plan : planProject;
 import uim.developer.scaffolding.writer : writeProject;
 
 CommandResult newProject(string[] args) {
-    enum usage = "Usage: uim new <library|application|service|webapp> <name> [--dry-run] [--database memory|sqlite (webapp only)]\n";
+    enum usage = "Usage: uim new <library|application|service|webapp> <name> [--dry-run] [--database memory|sqlite|postgres (webapp only)]\n";
     if (args.length < 2)
         return CommandResult(2, "", usage);
     import uim.developer.scaffolding.plan : validProjectName;
@@ -17,7 +17,7 @@ CommandResult newProject(string[] args) {
         else if (args[i] == "--database" && !databaseSeen && i + 1 < args.length && args[0] == "webapp") {
             databaseSeen = true;
             database = args[++i];
-            if (database != "memory" && database != "sqlite") return CommandResult(2, "", usage);
+            if (database != "memory" && database != "sqlite" && database != "postgres") return CommandResult(2, "", usage);
         } else return CommandResult(2, "", usage);
     }
     auto plan = planProject(args[0], args[1], database);

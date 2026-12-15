@@ -20,14 +20,18 @@ bool validProjectName(string name) pure nothrow @nogc {
 }
 
 ProjectPlan planProject(string kind, string name, string database = "memory") {
-    enforce(database == "memory" || (kind == "webapp" && database == "sqlite"), "Unsupported database for project kind");
+    enforce(database == "memory" || (kind == "webapp" && (database == "sqlite" || database == "postgres")), "Unsupported database for project kind");
     enforce(validProjectName(name), "Project name must be lowercase ASCII, start with a letter, and contain only letters, digits or hyphens");
     if (kind == "webapp") {
         import uim.developer.scaffolding.webapp : webappPlan;
         auto plan = webappPlan(name);
-        if (database == "sqlite") {
+        if (database == "sqlite" || database == "postgres") {
             import uim.developer.scaffolding.sqlite : extendSQLite;
             extendSQLite(plan, "project_" ~ name.replace("-", "_"));
+        }
+        if (database == "postgres") {
+            import uim.developer.scaffolding.postgres : extendPostgres;
+            extendPostgres(plan, "project_" ~ name.replace("-", "_"));
         }
         return plan;
     }

@@ -13,6 +13,20 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [ldc-latest, dmd-latest]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: uim
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: uim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U uim -d uim_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: dlang-community/setup-dlang@v2
@@ -102,7 +116,7 @@ jobs:
           wait "$pid" || true
           cd "$work"
           sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev
+          sudo apt-get install -y libsqlite3-dev libpq-dev
           "$cli" new webapp sample-sqlite --database sqlite --dry-run
           test ! -e sample-sqlite
           "$cli" new webapp sample-sqlite --database sqlite
@@ -131,3 +145,41 @@ jobs:
           done
           curl -fsS "$url/api/v1/items" | grep -q 'persistent'
           test -s "$UIM_DB_PATH"
+          kill "$pid"
+          wait "$pid" || true
+          cd "$work"
+          "$cli" new webapp sample-postgres --database postgres --dry-run
+          test ! -e sample-postgres
+          "$cli" new webapp sample-postgres --database postgres
+          cd sample-postgres
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          export UIM_DATABASE=postgres UIM_PORT=18083
+          export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=uim PGDATABASE=uim_test PGPASSWORD=ci-only-password
+          url=http://127.0.0.1:18083
+          ./build/service > postgres.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/items/new" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test -n "$token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$token" --data-urlencode 'id=pg-test' --data-urlencode "name=O'Brien" "$url/items/create")" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=pg-test&name=Duplicate" "$url/items/create")" = 409
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=pg-test&name=Updated" "$url/items/update")" = 303
+          curl -fsS "$url/items/pg-test" | grep -q 'Updated'
+          kill "$pid"
+          wait "$pid" || true
+          ./build/service >> postgres.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/api/v1/items" | grep -q 'pg-test'
+          curl -fsS "$url/items/pg-test" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=pg-test" "$url/items/delete")" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/items/pg-test")" = 404

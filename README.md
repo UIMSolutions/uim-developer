@@ -42,6 +42,10 @@ Built-in deterministic templates; no network or dependency installation. Names a
 
 ## SQLite webapp
 
-`uim new webapp my-app --database sqlite` (optional --dry-run). Defaults to memory otherwise. SQLite uses native libsqlite3, parameterized statements and per-operation connections. Set UIM_DB_PATH to a persistent writable file; new database starts empty. No PostgreSQL support yet. Local demo only; no auth or encryption. See docs/architecture/sqlite-template.md.
+`uim new webapp my-app --database sqlite` (optional --dry-run). Defaults to memory otherwise. SQLite uses native libsqlite3, parameterized statements and per-operation connections. Set UIM_DB_PATH to a persistent writable file; new database starts empty. PostgreSQL available in a separate generated variant. Local demo only; no auth or encryption. See docs/architecture/sqlite-template.md.
 
-SQLite-generated webapps support UIM_DATABASE=sqlite (default) or memory at startup. Schema migrations run transactionally before listening, use PRAGMA user_version, and reject newer schemas. Back up existing databases before upgrading. No PostgreSQL or downgrade support.
+SQLite-generated webapps support UIM_DATABASE=sqlite (default) or memory at startup. Schema migrations run transactionally before listening, use PRAGMA user_version, and reject newer schemas. Back up existing databases before upgrading. No downgrade support.
+
+## PostgreSQL webapp
+
+`uim new webapp my-app --database postgres` generates a webapp supporting postgres (default), sqlite and memory at startup. Native libpq and SQLite libraries required. Configure PostgreSQL via PG* environment and password file. Dedicated database, trusted search_path and migration privileges required. Local demo only; no application authentication.
