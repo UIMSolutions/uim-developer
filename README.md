@@ -57,3 +57,7 @@ SQLite-generated webapps support UIM_DATABASE=sqlite (default) or memory at star
 ## Entity generation
 
 From an existing generated service/webapp/neko-app root: `uim generate entity Material --project neko-material --field id:UUID --field description:string --field quantity:long`. Add `--dry-run` to preview. Uses existing domain directories; no overwrite. See docs/architecture/entity-generator.md.
+
+## Repository generation
+
+After generating an entity, run `uim generate repository Material --project neko-material` (default key `id`, or `--key materialNumber`). The key type is derived from the entity at compile time. Add `--dry-run` for preview. Generates a domain interface only, not a database adapter.

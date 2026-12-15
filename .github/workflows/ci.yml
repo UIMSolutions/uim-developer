@@ -250,3 +250,17 @@ jobs:
           test "$rc" -eq 2
           dub build --compiler="$DC"
           dub test --compiler="$DC"
+          "$cli" generate repository Material --project sample-neko --dry-run
+          repo=source/project_sample_neko/domain/repositories/repository_material.d
+          test ! -e "$repo"
+          "$cli" generate repository Material --project sample-neko
+          cp "$repo" original-repository.d
+          rc=0
+          "$cli" generate repository Material --project sample-neko || rc=$?
+          test "$rc" -eq 1
+          cmp "$repo" original-repository.d
+          rm original-repository.d
+          "$cli" generate entity Warehouse --project sample-neko --field code:string
+          "$cli" generate repository Warehouse --project sample-neko --key code
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
