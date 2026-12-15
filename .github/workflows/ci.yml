@@ -116,7 +116,7 @@ jobs:
           wait "$pid" || true
           cd "$work"
           sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev libpq-dev
+          sudo apt-get install -y libsqlite3-dev libpq-dev postgresql-client
           "$cli" new webapp sample-sqlite --database sqlite --dry-run
           test ! -e sample-sqlite
           "$cli" new webapp sample-sqlite --database sqlite
@@ -145,6 +145,14 @@ jobs:
           done
           curl -fsS "$url/api/v1/items" | grep -q 'persistent'
           test -s "$UIM_DB_PATH"
+          curl -fsS "$url/ready" | grep -q '"ready"'
+          mv "$UIM_DB_PATH" "$UIM_DB_PATH.hidden"
+          test "$(curl -s -o readiness.json -w '%{http_code}' "$url/ready")" = 503
+          grep -q 'not_ready' readiness.json
+          test ! -e "$UIM_DB_PATH"
+          curl -fsS "$url/health" | grep -q '"ok"'
+          mv "$UIM_DB_PATH.hidden" "$UIM_DB_PATH"
+          curl -fsS "$url/ready" | grep -q '"ready"'
           kill "$pid"
           wait "$pid" || true
           cd "$work"
@@ -183,3 +191,11 @@ jobs:
           token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
           test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=pg-test" "$url/items/delete")" = 303
           test "$(curl -s -o /dev/null -w '%{http_code}' "$url/items/pg-test")" = 404
+          curl -fsS "$url/ready" | grep -q '"ready"'
+          # Simulate unsupported schema without exposing DB errors in HTTP.
+          PGPASSWORD=ci-only-password psql -h 127.0.0.1 -U uim -d uim_test -c "UPDATE uim_schema_version SET number=99"
+          test "$(curl -s -o readiness.json -w '%{http_code}' "$url/ready")" = 503
+          grep -q 'not_ready' readiness.json
+          curl -fsS "$url/health" | grep -q '"ok"'
+          PGPASSWORD=ci-only-password psql -h 127.0.0.1 -U uim -d uim_test -c "UPDATE uim_schema_version SET number=2"
+          curl -fsS "$url/ready" | grep -q '"ready"'

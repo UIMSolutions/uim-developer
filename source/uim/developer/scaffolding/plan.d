@@ -33,11 +33,16 @@ ProjectPlan planProject(string kind, string name, string database = "memory") {
             import uim.developer.scaffolding.postgres : extendPostgres;
             extendPostgres(plan, "project_" ~ name.replace("-", "_"));
         }
+        import uim.developer.scaffolding.operations : extendOperations;
+        extendOperations(plan, "project_" ~ name.replace("-", "_"), database);
         return plan;
     }
     if (kind == "service") {
         import uim.developer.scaffolding.service : servicePlan;
-        return servicePlan(name);
+        auto plan = servicePlan(name);
+        import uim.developer.scaffolding.operations : extendOperations;
+        extendOperations(plan, "project_" ~ name.replace("-", "_"), "memory");
+        return plan;
     }
     enforce(kind == "library" || kind == "application", "Unsupported project kind: " ~ kind);
     auto moduleName = name.replace("-", "_");
