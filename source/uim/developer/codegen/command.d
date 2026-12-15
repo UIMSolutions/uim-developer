@@ -2,6 +2,7 @@ module uim.developer.codegen.command;
 import uim.developer.cli.registry : CommandResult;
 import uim.developer.modeling.entity;
 import uim.developer.codegen.entity : renderEntity;
+import uim.developer.codegen.repository : renderRepository;
 import uim.developer.codegen.writer : writeEntity;
 import uim.developer.scaffolding.plan : validProjectName;
 import std.exception : enforce;
@@ -10,7 +11,8 @@ import std.file : exists, isFile, isSymlink;
 
 CommandResult generateCode(string[] args) {
     enum usage = "Usage: uim generate entity <Name> --project <project-slug> --field <name:type> [--field <name:type> ...] [--dry-run]\n";
-    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage);
+    if (args.length >= 2 && args[0] == "repository") return generateRepository(args[1 .. $]);
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\n");
     EntityModel model;
     model.name = args[1];
     string project;
@@ -50,4 +52,46 @@ unittest {
     assert(result.exitCode == 0 && result.output.canFind("struct Material"));
     assert(generateCode(["entity","Material","--project","sample","--field","version:string","--dry-run"]).exitCode == 2);
     assert(generateCode(["entity","Material","--project","sample","--field","id:string","--field","id:long","--dry-run"]).exitCode == 2);
+}
+
+private CommandResult generateRepository(string[] args) {
+    enum usage = "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\n";
+    string project, key = "id";
+    bool dryRun, keySeen;
+    import uim.developer.scaffolding.plan : PlannedFile;
+    PlannedFile file;
+    try {
+        for (size_t i = 1; i < args.length; ++i) {
+            if (args[i] == "--dry-run" && !dryRun) dryRun = true;
+            else if (args[i] == "--project" && !project.length && i + 1 < args.length) {
+                project = args[++i];
+                enforce(validProjectName(project), "Invalid project slug");
+            } else if (args[i] == "--key" && !keySeen && i + 1 < args.length) {
+                keySeen = true;
+                key = args[++i];
+            } else throw new Exception("Unknown, duplicate or incomplete option");
+        }
+        file = renderRepository(project, args[0], key);
+    } catch (Exception e) {
+        return CommandResult(2, "", e.msg ~ "\n" ~ usage);
+    }
+    if (dryRun) return CommandResult(0, file.path ~ "\n\n" ~ file.content, "");
+    try {
+        enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"),
+            "Run in the root of an existing generated project");
+        import std.array : replace;
+        auto entityPath = file.path.replace("/repositories/repository_", "/entities/entity_");
+        enforce(exists(entityPath) && isFile(entityPath) && !isSymlink(entityPath),
+            "Generate the entity first: " ~ entityPath);
+        writeEntity(file);
+        return CommandResult(0, "Created " ~ file.path ~ "\n", "");
+    } catch (Exception e) {
+        return CommandResult(1, "", e.msg ~ "\n");
+    }
+}
+unittest {
+    import std.algorithm : canFind;
+    auto result = generateCode(["repository","Material","--project","sample","--dry-run"]);
+    assert(result.exitCode == 0 && result.output.canFind("typeof(Material.init.id)"));
+    assert(generateCode(["repository","Material","--project","sample","--key","version","--dry-run"]).exitCode == 2);
 }
