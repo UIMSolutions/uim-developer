@@ -218,9 +218,11 @@ jobs:
           test ! -e sample-neko
           "$cli" new neko-app sample-neko --database sqlite
           cd sample-neko
+          # Isolate the SQLite variant from the preceding PostgreSQL test.
+          unset PGHOST PGPORT PGUSER PGDATABASE PGPASSWORD
+          export UIM_DATABASE=sqlite UIM_DB_PATH="$PWD/neko.sqlite3" UIM_PORT=18084
           dub build --compiler="$DC"
           dub test --compiler="$DC"
-          export UIM_DATABASE=sqlite UIM_DB_PATH="$PWD/neko.sqlite3" UIM_PORT=18084
           ./build/service > neko.log 2>&1 &
           pid=$!
           url=http://127.0.0.1:18084
