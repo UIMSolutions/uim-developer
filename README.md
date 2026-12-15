@@ -53,3 +53,7 @@ SQLite-generated webapps support UIM_DATABASE=sqlite (default) or memory at star
 ## Neko application starter
 
 `uim new neko-app neko-material --database sqlite` generates the standalone Neko profile, default SQLite (memory and postgres also selectable), integration contract and prototype event metadata. No Neko Platform dependency or active event transport. See docs/architecture/neko-app-template.md.
+
+## Entity generation
+
+From an existing generated service/webapp/neko-app root: `uim generate entity Material --project neko-material --field id:UUID --field description:string --field quantity:long`. Add `--dry-run` to preview. Uses existing domain directories; no overwrite. See docs/architecture/entity-generator.md.

@@ -1,0 +1,53 @@
+module uim.developer.codegen.command;
+import uim.developer.cli.registry : CommandResult;
+import uim.developer.modeling.entity;
+import uim.developer.codegen.entity : renderEntity;
+import uim.developer.codegen.writer : writeEntity;
+import uim.developer.scaffolding.plan : validProjectName;
+import std.exception : enforce;
+import std.string : split;
+import std.file : exists, isFile, isSymlink;
+
+CommandResult generateCode(string[] args) {
+    enum usage = "Usage: uim generate entity <Name> --project <project-slug> --field <name:type> [--field <name:type> ...] [--dry-run]\n";
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage);
+    EntityModel model;
+    model.name = args[1];
+    string project;
+    bool dryRun;
+    import uim.developer.scaffolding.plan : PlannedFile;
+    PlannedFile file;
+    try {
+        for (size_t i = 2; i < args.length; ++i) {
+            if (args[i] == "--dry-run" && !dryRun) dryRun = true;
+            else if (args[i] == "--project" && !project.length && i + 1 < args.length) {
+                project = args[++i];
+                enforce(validProjectName(project), "Invalid project slug");
+            } else if (args[i] == "--field" && i + 1 < args.length) {
+                auto parts = args[++i].split(":");
+                enforce(parts.length == 2, "Expected field name:type");
+                model.fields ~= FieldModel(parts[0], parseDataType(parts[1]));
+            } else throw new Exception("Unknown, duplicate or incomplete option");
+        }
+        file = renderEntity(project, model);
+    } catch (Exception e) {
+        return CommandResult(2, "", e.msg ~ "\n" ~ usage);
+    }
+    if (dryRun) return CommandResult(0, file.path ~ "\n\n" ~ file.content, "");
+    try {
+        enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"),
+            "Run in the root of an existing generated project");
+        writeEntity(file);
+        return CommandResult(0, "Created " ~ file.path ~ "\n", "");
+    } catch (Exception e) {
+        return CommandResult(1, "", e.msg ~ "\n");
+    }
+}
+
+unittest {
+    import std.algorithm : canFind;
+    auto result = generateCode(["entity","Material","--project","sample","--field","id:UUID","--dry-run"]);
+    assert(result.exitCode == 0 && result.output.canFind("struct Material"));
+    assert(generateCode(["entity","Material","--project","sample","--field","version:string","--dry-run"]).exitCode == 2);
+    assert(generateCode(["entity","Material","--project","sample","--field","id:string","--field","id:long","--dry-run"]).exitCode == 2);
+}
