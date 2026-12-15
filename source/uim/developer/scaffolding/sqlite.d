@@ -126,16 +126,16 @@ private int readVersion(Connection c) {
 
 /// Acquire the write lock before reading the version. All pending changes
 /// and their version markers commit together, or roll back together.
+private void rollback(Connection c) {
+    // Preserve the original migration exception if rollback itself fails.
+    try { c.exec("ROLLBACK"); } catch (Exception) {}
+}
+
 private void migrate(Connection c, const(Migration)[] steps) {
     foreach (i, step; steps)
         enforce(step.number == i + 1, "Non-contiguous migration registry");
     c.exec("BEGIN IMMEDIATE");
-    bool committed;
-    scope(exit) {
-        if (!committed) {
-            try { c.exec("ROLLBACK"); } catch (Exception) {}
-        }
-    }
+    scope(failure) rollback(c);
     auto version_ = readVersion(c);
     enforce(version_ >= 0 && version_ <= steps.length, "Unsupported database schema version");
     foreach (step; steps) {
@@ -144,7 +144,6 @@ private void migrate(Connection c, const(Migration)[] steps) {
         c.exec("PRAGMA user_version = " ~ step.number.to!string);
     }
     c.exec("COMMIT");
-    committed = true;
 }
 
 void initializeDatabase(string path = null) {
