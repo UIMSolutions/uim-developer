@@ -75,6 +75,9 @@ jobs:
           curl -fsS http://127.0.0.1:18080/health | grep -q '"ok"'
           curl -fsS http://127.0.0.1:18080/ready | grep -q '"ready"'
           curl -fsS http://127.0.0.1:18080/api/v1/items | grep -q '"demo"'
+          curl -fsS http://127.0.0.1:18080/manifest -o served-manifest.json
+          cmp manifest/application.json served-manifest.json
+          python3 -c 'import json; d=json.load(open("served-manifest.json")); assert d["type"]=="service" and d["supportedDatabaseBackends"]==["memory"] and "web-ui" not in d["capabilities"]'
           kill "$pid"
           wait "$pid" || true
           cd "$work"
@@ -205,3 +208,6 @@ jobs:
           grep -Eq '^uim_http_handlers_completed_total [1-9][0-9]*$' metrics.txt
           grep -Eq '^uim_http_handler_errors_total [1-9][0-9]*$' metrics.txt
           python3 -c 'import json; rows=[json.loads(l) for l in open("postgres.log") if l.startswith("{")]; assert any(r.get("correlation_id")=="ci-observation-1" and r.get("status")==200 for r in rows)'
+          curl -fsS "$url/manifest" -o served-manifest.json
+          cmp manifest/application.json served-manifest.json
+          python3 -c 'import json; d=json.load(open("served-manifest.json")); assert d["id"]=="sample-postgres" and d["defaultDatabaseBackend"]=="postgres" and d["supportedDatabaseBackends"]==["memory","sqlite","postgres"] and d["endpoints"]["web"]=="/"'
