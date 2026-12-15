@@ -9,10 +9,10 @@ package void extendSQLite(ref ProjectPlan plan, string ns) {
         if (file.path == root ~ "presentation/web/pages.d" ||
             file.path == root ~ "presentation/http/routes.d") {
             file.content = file.content.replace(".infrastructure.persistence.memory : MemoryItems",
-                ".infrastructure.persistence.sqlite : SQLiteItems").replace("new MemoryItems", "new SQLiteItems");
+                ".infrastructure.persistence.repositoryfactory : repository").replace("new MemoryItems", "repository()");
         }
         if (file.path == "source/app.d") {
-            file.content = file.content.replace("void main() {", "import " ~ ns ~ ".infrastructure.persistence.sqlite : initializeDatabase;\n\nvoid main() {\n    initializeDatabase();");
+            file.content = file.content.replace("void main() {", "import " ~ ns ~ ".infrastructure.persistence.repositoryfactory : initializePersistence;\n\nvoid main() {\n    initializePersistence();");
         }
         if (file.path == "Containerfile") {
             file.content = file.content.replace("libssl-dev zlib1g-dev", "libssl-dev zlib1g-dev libsqlite3-dev")
@@ -49,6 +49,7 @@ private extern(C) {
     const(ubyte)* sqlite3_column_text(sqlite3_stmt*, int);
     int sqlite3_column_bytes(sqlite3_stmt*, int);
     int sqlite3_changes(sqlite3*);
+    int sqlite3_column_int(sqlite3_stmt*, int);
 }
 private enum OK = 0, ROW = 100, DONE = 101;
 private enum OPEN_READWRITE = 2, OPEN_CREATE = 4, OPEN_FULLMUTEX = 0x10000;
@@ -98,17 +99,63 @@ private string column(sqlite3_stmt* stmt, int index) {
     return ptr is null ? "" : (cast(const(char)*)ptr)[0 .. len].idup;
 }
 
-private string databasePath() {
+package string databasePath() {
     auto path = environment.get("UIM_DB_PATH", "items.sqlite3");
     enforce(path.length && path != ":memory:", "SQLite requires a persistent file path");
     return path;
 }
 
-/// Idempotent schema creation. No demo rows are reinserted on restart.
+/// Contiguous, forward-only, trusted single-statement schema migrations.
+private struct Migration {
+    int number;
+    string statement;
+}
+private immutable Migration[] migrations = [
+    Migration(1, "CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL)"),
+    Migration(2, "CREATE INDEX IF NOT EXISTS items_name_idx ON items(name)")
+];
+enum currentSchemaVersion = 2;
+
+private int readVersion(Connection c) {
+    auto stmt = c.prepare("PRAGMA user_version");
+    scope(exit) sqlite3_finalize(stmt);
+    auto rc = sqlite3_step(stmt);
+    enforce(rc == ROW, "Cannot read SQLite schema version");
+    return sqlite3_column_int(stmt, 0);
+}
+
+/// Acquire the write lock before reading the version. All pending changes
+/// and their version markers commit together, or roll back together.
+private void rollback(Connection c) {
+    // Preserve the original migration exception if rollback itself fails.
+    try { c.exec("ROLLBACK"); } catch (Exception) {}
+}
+
+private void migrate(Connection c, const(Migration)[] steps) {
+    foreach (i, step; steps)
+        enforce(step.number == i + 1, "Non-contiguous migration registry");
+    c.exec("BEGIN IMMEDIATE");
+    scope(failure) rollback(c);
+    auto version_ = readVersion(c);
+    enforce(version_ >= 0 && version_ <= steps.length, "Unsupported database schema version");
+    foreach (step; steps) {
+        if (step.number <= version_) continue;
+        c.exec(step.statement);
+        c.exec("PRAGMA user_version = " ~ step.number.to!string);
+    }
+    c.exec("COMMIT");
+}
+
 void initializeDatabase(string path = null) {
     auto c = new Connection(path is null ? databasePath() : path);
     scope(exit) c.close();
-    c.exec("CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL)");
+    migrate(c, migrations);
+}
+
+int schemaVersion(string path = null) {
+    auto c = new Connection(path is null ? databasePath() : path);
+    scope(exit) c.close();
+    return readVersion(c);
 }
 
 final class SQLiteItems : ItemRepository {
@@ -185,6 +232,54 @@ unittest {
     assert(repo.remove("a"));
     initializeDatabase(path);
     assert(other.list().length == 0);
+    assert(schemaVersion(path) == currentSchemaVersion);
+    // Upgrade the original unversioned schema without losing existing rows.
+    auto legacyPath = buildPath(dir, "legacy.sqlite3");
+    auto legacy = new Connection(legacyPath);
+    legacy.exec("CREATE TABLE items (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL)");
+    legacy.exec("INSERT INTO items VALUES ('legacy','Preserved')");
+    legacy.close();
+    initializeDatabase(legacyPath);
+    assert(schemaVersion(legacyPath) == 2);
+    assert((new SQLiteItems(legacyPath)).find("legacy", item) && item.name == "Preserved");
+    // A failed migration must leave both schema and version unchanged.
+    import std.exception : assertThrown;
+    auto bad = new Connection(buildPath(dir, "bad.sqlite3"));
+    scope(exit) bad.close();
+    assertThrown(migrate(bad, [Migration(1, "CREATE TABLE test (id INTEGER)"),
+        Migration(2, "INVALID SQL")]));
+    assert(readVersion(bad) == 0);
+    bad.exec("CREATE TABLE test (id INTEGER)");
+    bad.exec("PRAGMA user_version = 99");
+    assertThrown(migrate(bad, migrations));
+    assert(readVersion(bad) == 99);
+}
+END").replace("@MODULE@", ns));
+    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/repositoryfactory.d", (q"END
+module @MODULE@.infrastructure.persistence.repositoryfactory;
+import @MODULE@.domain.repositories.items : ItemRepository;
+import @MODULE@.infrastructure.persistence.sqlite : SQLiteItems, initializeDatabase, databasePath;
+import @MODULE@.infrastructure.persistence.memory : MemoryItems;
+import std.process : environment;
+import std.exception : enforce;
+
+private immutable string selectedBackend;
+private immutable string selectedPath;
+
+shared static this() {
+    selectedBackend = environment.get("UIM_DATABASE", "sqlite");
+    enforce(selectedBackend == "sqlite" || selectedBackend == "memory",
+        "UIM_DATABASE must be sqlite or memory");
+    selectedPath = selectedBackend == "sqlite" ? databasePath() : "";
+}
+
+void initializePersistence() {
+    if (selectedBackend == "sqlite") initializeDatabase(selectedPath);
+}
+
+ItemRepository repository() {
+    if (selectedBackend == "sqlite") return new SQLiteItems(selectedPath);
+    return new MemoryItems;
 }
 END").replace("@MODULE@", ns));
 }
