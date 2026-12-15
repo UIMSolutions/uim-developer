@@ -235,3 +235,18 @@ jobs:
           cmp manifest/application.json served-manifest.json
           python3 -c 'import json; d=json.load(open("served-manifest.json")); c=json.load(open("contracts/integration.json")); assert d["type"]=="business-application" and d["profile"]=="neko-standalone-0.1" and d["integration"]["platformRequired"] is False and d["defaultDatabaseBackend"]=="sqlite" and c["applicationId"]==d["id"] and c["endpoints"]==d["endpoints"]'
           curl -fsS "$url/" | grep -q 'Dashboard'
+          "$cli" generate entity Material --project sample-neko --field id:UUID --field description:string --field quantity:long --field active:bool --field validFrom:Date --field updatedAt:SysTime --dry-run
+          target=source/project_sample_neko/domain/entities/entity_material.d
+          test ! -e "$target"
+          "$cli" generate entity Material --project sample-neko --field id:UUID --field description:string --field quantity:long --field active:bool --field validFrom:Date --field updatedAt:SysTime
+          cp "$target" original-entity.d
+          rc=0
+          "$cli" generate entity Material --project sample-neko --field id:string || rc=$?
+          test "$rc" -eq 1
+          cmp "$target" original-entity.d
+          rm original-entity.d
+          rc=0
+          "$cli" generate entity Invalid --project sample-neko --field version:string --dry-run || rc=$?
+          test "$rc" -eq 2
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
