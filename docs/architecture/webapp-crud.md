@@ -1,0 +1,3 @@
+# CRUD webapp increment
+
+The webapp template overrides the read-only service repository with a process-wide mutex-protected memory adapter. Application use cases validate IDs and names. POST creates, updates and deletes; GET only reads and confirms deletion. Form token is random per process, not per user; no authentication, sessions or multi-user authorization. Local development only; never expose to untrusted networks. Search is case-insensitive substring matching; no pagination. Data is volatile. HTTP JSON list reflects changes. CI exercises missing token, create, duplicate, update, delete and reads. Container build and browser tests remain deferred.

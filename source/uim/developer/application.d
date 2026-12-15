@@ -24,7 +24,7 @@ unittest {
     import std.algorithm : canFind;
     assert(execute([]).output.canFind("Usage: uim"));
     assert(execute(["--help"]).exitCode == 0);
-    assert(execute(["--version"]).output == "UIM Developer 0.1.0\n");
+    assert(execute(["--version"]).output == "UIM Developer 0.2.0\n");
     assert(execute(["version", "extra"]).exitCode == 2);
     assert(execute(["doctor", "extra"]).exitCode == 2);
     assert(execute(["unknown"]).exitCode == 2);

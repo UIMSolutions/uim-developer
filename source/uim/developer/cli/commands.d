@@ -1,5 +1,6 @@
 module uim.developer.cli.commands;
 import uim.developer.cli.registry : Command, CommandResult, CommandRegistry;
+import uim.developer.scaffolding.command : newProject;
 import uim.developer.versioning : developerVersion;
 
 CommandResult showVersion(string[] args) {
@@ -42,5 +43,6 @@ CommandRegistry defaultRegistry() {
     CommandRegistry registry;
     registry.register(Command("version", "Show tool version", &showVersion));
     registry.register(Command("doctor", "Inspect local development tools", &doctor));
+    registry.register(Command("new", "Generate a local D project", &newProject));
     return registry;
 }

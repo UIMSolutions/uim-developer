@@ -1,2 +1,2 @@
 module uim.developer.versioning;
-enum developerVersion = "0.1.0";
+enum developerVersion = "0.2.0";

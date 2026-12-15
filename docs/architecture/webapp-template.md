@@ -1,0 +1,3 @@
+# Webapp template 0.2
+
+Extends servicePlan rather than duplicating domain and application modules. Presentation/web/pages.d renders escaped text with Tabler markup and serves embedded CSS/JS. Dashboard and fixed demo detail route are read-only; REST endpoints retained. No user-supplied path handling, CDN, runtime asset directory or network fetch during generation. Build needs vibe.d package cache/mirror. Vendor bytes from Neko Platform commit 2eda53e279281bff25fda08566b650fa1eedc037 match source blob hashes; Tabler 1.7.3 MIT license preserved. No independent audit of bundled transitive JS or CSS dependencies; no browser test yet. Containerfile inherited and unverified. CRUD, CSRF, persistence, auth, generic routes and production hardening deferred.

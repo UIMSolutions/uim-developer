@@ -13,6 +13,20 @@ jobs:
       fail-fast: false
       matrix:
         compiler: [ldc-latest, dmd-latest]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: uim
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: uim_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U uim -d uim_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: dlang-community/setup-dlang@v2
@@ -30,3 +44,170 @@ jobs:
           rc=0
           ./bin/uim unknown || rc=$?
           test "$rc" -eq 2
+      - name: Generated project integration tests
+        run: |
+          cli="$PWD/bin/uim"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          "$cli" new library sample-lib --dry-run
+          test ! -e sample-lib
+          "$cli" new library sample-lib
+          "$cli" new application sample-app
+          rc=0
+          "$cli" new library sample-lib || rc=$?
+          test "$rc" -eq 1
+          (cd sample-lib && dub build --compiler="$DC" && dub test --compiler="$DC")
+          (cd sample-app && dub build --compiler="$DC" && dub test --compiler="$DC" && ./build/sample-app)
+          "$cli" new service sample-service --dry-run
+          test ! -e sample-service
+          "$cli" new service sample-service
+          cd sample-service
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          UIM_PORT=18080 ./build/service > service.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$work"' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/health | grep -q '"ok"'
+          curl -fsS http://127.0.0.1:18080/ready | grep -q '"ready"'
+          curl -fsS http://127.0.0.1:18080/api/v1/items | grep -q '"demo"'
+          curl -fsS http://127.0.0.1:18080/manifest -o served-manifest.json
+          cmp manifest/application.json served-manifest.json
+          python3 -c 'import json; d=json.load(open("served-manifest.json")); assert d["type"]=="service" and d["supportedDatabaseBackends"]==["memory"] and "web-ui" not in d["capabilities"]'
+          kill "$pid"
+          wait "$pid" || true
+          cd "$work"
+          "$cli" new webapp sample-webapp --dry-run
+          test ! -e sample-webapp
+          "$cli" new webapp sample-webapp
+          cd sample-webapp
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          UIM_PORT=18081 ./build/service > webapp.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18081/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18081/ -o dashboard.html
+          grep -q 'Dashboard' dashboard.html
+          grep -q 'Example item' dashboard.html
+          grep -q '/assets/tabler.min.css' dashboard.html
+          curl -fsS http://127.0.0.1:18081/items/demo | grep -q 'Item details'
+          curl -fsS http://127.0.0.1:18081/assets/tabler.min.css -o served.css
+          cmp assets/tabler.min.css served.css
+          curl -fsS http://127.0.0.1:18081/assets/tabler.min.js -o served.js
+          cmp assets/tabler.min.js served.js
+          url=http://127.0.0.1:18081
+          curl -fsS "$url/items/new" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test -n "$token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d 'id=test&name=Test' "$url/items/create")" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$token" --data-urlencode 'id=test' --data-urlencode 'name=Test item' "$url/items/create")" = 303
+          curl -fsS "$url/api/v1/items" | grep -q 'Test item'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test&name=Duplicate" "$url/items/create")" = 409
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test&name=Updated" "$url/items/update")" = 303
+          curl -fsS "$url/items/test" | grep -q 'Updated'
+          curl -fsS "$url/items/test/delete" | grep -q 'Confirm deletion'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=test" "$url/items/delete")" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/items/test")" = 404
+          kill "$pid"
+          wait "$pid" || true
+          cd "$work"
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libpq-dev postgresql-client
+          "$cli" new webapp sample-sqlite --database sqlite --dry-run
+          test ! -e sample-sqlite
+          "$cli" new webapp sample-sqlite --database sqlite
+          cd sample-sqlite
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          export UIM_DB_PATH="$PWD/test.sqlite3" UIM_PORT=18082
+          url=http://127.0.0.1:18082
+          ./build/service > sqlite.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/items/new" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test -n "$token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$token" --data-urlencode 'id=persistent' --data-urlencode "name=O'Brien" "$url/items/create")" = 303
+          kill "$pid"
+          wait "$pid" || true
+          ./build/service >> sqlite.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/api/v1/items" | grep -q 'persistent'
+          test -s "$UIM_DB_PATH"
+          curl -fsS "$url/ready" | grep -q '"ready"'
+          mv "$UIM_DB_PATH" "$UIM_DB_PATH.hidden"
+          test "$(curl -s -o readiness.json -w '%{http_code}' "$url/ready")" = 503
+          grep -q 'not_ready' readiness.json
+          test ! -e "$UIM_DB_PATH"
+          curl -fsS "$url/health" | grep -q '"ok"'
+          mv "$UIM_DB_PATH.hidden" "$UIM_DB_PATH"
+          curl -fsS "$url/ready" | grep -q '"ready"'
+          kill "$pid"
+          wait "$pid" || true
+          cd "$work"
+          "$cli" new webapp sample-postgres --database postgres --dry-run
+          test ! -e sample-postgres
+          "$cli" new webapp sample-postgres --database postgres
+          cd sample-postgres
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          export UIM_DATABASE=postgres UIM_PORT=18083
+          export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=uim PGDATABASE=uim_test PGPASSWORD=ci-only-password
+          url=http://127.0.0.1:18083
+          ./build/service > postgres.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/items/new" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test -n "$token"
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$token" --data-urlencode 'id=pg-test' --data-urlencode "name=O'Brien" "$url/items/create")" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=pg-test&name=Duplicate" "$url/items/create")" = 409
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=pg-test&name=Updated" "$url/items/update")" = 303
+          curl -fsS "$url/items/pg-test" | grep -q 'Updated'
+          kill "$pid"
+          wait "$pid" || true
+          ./build/service >> postgres.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/api/v1/items" | grep -q 'pg-test'
+          curl -fsS "$url/items/pg-test" -o form.html
+          token=$(sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' form.html)
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d "csrf=$token&id=pg-test" "$url/items/delete")" = 303
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/items/pg-test")" = 404
+          curl -fsS "$url/ready" | grep -q '"ready"'
+          # Simulate unsupported schema without exposing DB errors in HTTP.
+          PGPASSWORD=ci-only-password psql -h 127.0.0.1 -U uim -d uim_test -c "UPDATE uim_schema_version SET number=99"
+          test "$(curl -s -o readiness.json -w '%{http_code}' "$url/ready")" = 503
+          grep -q 'not_ready' readiness.json
+          curl -fsS "$url/health" | grep -q '"ok"'
+          PGPASSWORD=ci-only-password psql -h 127.0.0.1 -U uim -d uim_test -c "UPDATE uim_schema_version SET number=2"
+          curl -fsS "$url/ready" | grep -q '"ready"'
+          curl -fsS -D correlation.headers -H 'X-Correlation-ID: ci-observation-1' "$url/health" -o /dev/null
+          grep -qi '^X-Correlation-ID: ci-observation-1' correlation.headers
+          curl -fsS "$url/metrics" -o metrics.txt
+          grep -Eq '^uim_http_handlers_completed_total [1-9][0-9]*$' metrics.txt
+          grep -Eq '^uim_http_handler_errors_total [1-9][0-9]*$' metrics.txt
+          python3 -c 'import json; rows=[json.loads(l) for l in open("postgres.log") if l.startswith("{")]; assert any(r.get("correlation_id")=="ci-observation-1" and r.get("status")==200 for r in rows)'
+          curl -fsS "$url/manifest" -o served-manifest.json
+          cmp manifest/application.json served-manifest.json
+          python3 -c 'import json; d=json.load(open("served-manifest.json")); assert d["id"]=="sample-postgres" and d["defaultDatabaseBackend"]=="postgres" and d["supportedDatabaseBackends"]==["memory","sqlite","postgres"] and d["endpoints"]["web"]=="/"'

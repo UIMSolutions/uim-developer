@@ -4,7 +4,7 @@
 
 Native developer toolchain for UIM and Neko applications. Offline-first, modular and independent of application runtime infrastructure.
 
-## Bootstrap 0.1.0 (development)
+## Project scaffolding 0.2.0 (development)
 
 Requires DUB and LDC or DMD. No external DUB dependencies.
 
@@ -18,6 +18,34 @@ dub test --compiler=ldc2
 
 Implemented: help, version, POSIX doctor (PATH/executable inspection, no subprocesses or network). Exit codes: 0 success, 1 environment check failed, 2 invalid command or arguments. Doctor does not verify compiler versions or actual compilation.
 
-Planned: project scaffolding, local templates, code generation, architecture checks, Neko developer kit, workspace and plugins. See [architecture](docs/architecture/reference-architecture.md).
+Planned: external local templates, code generation, architecture checks, Neko developer kit, workspace and plugins. See [architecture](docs/architecture/reference-architecture.md).
 
 Apache-2.0. No release published yet.
+
+## Generate a project
+
+```sh
+./bin/uim new library my-library --dry-run
+./bin/uim new library my-library
+./bin/uim new application my-app
+```
+
+Built-in deterministic templates; no network or dependency installation. Names are lowercase ASCII letters, digits and hyphens, beginning with a letter. New directory only; no overwrite or force option. Library module prefix is project_. Dry-run does not touch the filesystem. On write failure a partial newly created directory may remain; inspect it before removing. Use a trusted parent directory, not a concurrently modified shared directory. Exit 1 also indicates filesystem errors.
+
+## vibe.d service template
+
+`uim new service my-service [--dry-run]` generates a read-only clean-hexagonal example using vibe-d ~>0.10.7 (0.10.x). Generator remains offline; dependency resolution/build needs cache or mirror. Includes health/readiness/items routes, environment settings, tests, CI and a preliminary Containerfile (image build not verified by CI). No production security or database.
+
+## Offline Tabler webapp
+
+`uim new webapp my-webapp [--dry-run]` extends the service template with a responsive dashboard, read-only item detail and local Tabler 1.7.3 CSS/JS embedded at build time. Assets and MIT license are copied into generated projects. No runtime CDN. CRUD and search now supported; local single-user demo only, no authentication or durable persistence. First DUB build still needs dependencies. See [webapp architecture](docs/architecture/webapp-template.md).
+
+## SQLite webapp
+
+`uim new webapp my-app --database sqlite` (optional --dry-run). Defaults to memory otherwise. SQLite uses native libsqlite3, parameterized statements and per-operation connections. Set UIM_DB_PATH to a persistent writable file; new database starts empty. PostgreSQL available in a separate generated variant. Local demo only; no auth or encryption. See docs/architecture/sqlite-template.md.
+
+SQLite-generated webapps support UIM_DATABASE=sqlite (default) or memory at startup. Schema migrations run transactionally before listening, use PRAGMA user_version, and reject newer schemas. Back up existing databases before upgrading. No downgrade support.
+
+## PostgreSQL webapp
+
+`uim new webapp my-app --database postgres` generates a webapp supporting postgres (default), sqlite and memory at startup. Native libpq and SQLite libraries required. Configure PostgreSQL via PG* environment and password file. Dedicated database, trusted search_path and migration privileges required. Local demo only; no application authentication.
