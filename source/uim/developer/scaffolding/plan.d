@@ -35,6 +35,8 @@ ProjectPlan planProject(string kind, string name, string database = "memory") {
         }
         import uim.developer.scaffolding.operations : extendOperations;
         extendOperations(plan, "project_" ~ name.replace("-", "_"), database);
+        import uim.developer.scaffolding.observability : extendObservability;
+        extendObservability(plan, "project_" ~ name.replace("-", "_"));
         return plan;
     }
     if (kind == "service") {
@@ -42,6 +44,8 @@ ProjectPlan planProject(string kind, string name, string database = "memory") {
         auto plan = servicePlan(name);
         import uim.developer.scaffolding.operations : extendOperations;
         extendOperations(plan, "project_" ~ name.replace("-", "_"), "memory");
+        import uim.developer.scaffolding.observability : extendObservability;
+        extendObservability(plan, "project_" ~ name.replace("-", "_"));
         return plan;
     }
     enforce(kind == "library" || kind == "application", "Unsupported project kind: " ~ kind);

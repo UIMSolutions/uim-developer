@@ -199,3 +199,9 @@ jobs:
           curl -fsS "$url/health" | grep -q '"ok"'
           PGPASSWORD=ci-only-password psql -h 127.0.0.1 -U uim -d uim_test -c "UPDATE uim_schema_version SET number=2"
           curl -fsS "$url/ready" | grep -q '"ready"'
+          curl -fsS -D correlation.headers -H 'X-Correlation-ID: ci-observation-1' "$url/health" -o /dev/null
+          grep -qi '^X-Correlation-ID: ci-observation-1' correlation.headers
+          curl -fsS "$url/metrics" -o metrics.txt
+          grep -Eq '^uim_http_handlers_completed_total [1-9][0-9]*$' metrics.txt
+          grep -Eq '^uim_http_handler_errors_total [1-9][0-9]*$' metrics.txt
+          python3 -c 'import json; rows=[json.loads(l) for l in open("postgres.log") if l.startswith("{")]; assert any(r.get("correlation_id")=="ci-observation-1" and r.get("status")==200 for r in rows)'
