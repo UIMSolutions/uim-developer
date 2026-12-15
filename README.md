@@ -49,3 +49,7 @@ SQLite-generated webapps support UIM_DATABASE=sqlite (default) or memory at star
 ## PostgreSQL webapp
 
 `uim new webapp my-app --database postgres` generates a webapp supporting postgres (default), sqlite and memory at startup. Native libpq and SQLite libraries required. Configure PostgreSQL via PG* environment and password file. Dedicated database, trusted search_path and migration privileges required. Local demo only; no application authentication.
+
+## Neko application starter
+
+`uim new neko-app neko-material --database sqlite` generates the standalone Neko profile, default SQLite (memory and postgres also selectable), integration contract and prototype event metadata. No Neko Platform dependency or active event transport. See docs/architecture/neko-app-template.md.
