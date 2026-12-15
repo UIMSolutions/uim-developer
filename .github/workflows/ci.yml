@@ -211,3 +211,27 @@ jobs:
           curl -fsS "$url/manifest" -o served-manifest.json
           cmp manifest/application.json served-manifest.json
           python3 -c 'import json; d=json.load(open("served-manifest.json")); assert d["id"]=="sample-postgres" and d["defaultDatabaseBackend"]=="postgres" and d["supportedDatabaseBackends"]==["memory","sqlite","postgres"] and d["endpoints"]["web"]=="/"'
+          kill "$pid"
+          wait "$pid" || true
+          cd "$work"
+          "$cli" new neko-app sample-neko --dry-run
+          test ! -e sample-neko
+          "$cli" new neko-app sample-neko --database sqlite
+          cd sample-neko
+          # Isolate the SQLite variant from the preceding PostgreSQL test.
+          unset PGHOST PGPORT PGUSER PGDATABASE PGPASSWORD
+          export UIM_DATABASE=sqlite UIM_DB_PATH="$PWD/neko.sqlite3" UIM_PORT=18084
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+          ./build/service > neko.log 2>&1 &
+          pid=$!
+          url=http://127.0.0.1:18084
+          for i in $(seq 1 30); do
+            if curl -fsS "$url/health"; then break; fi
+            sleep 1
+          done
+          curl -fsS "$url/ready" | grep -q '"ready"'
+          curl -fsS "$url/manifest" -o served-manifest.json
+          cmp manifest/application.json served-manifest.json
+          python3 -c 'import json; d=json.load(open("served-manifest.json")); c=json.load(open("contracts/integration.json")); assert d["type"]=="business-application" and d["profile"]=="neko-standalone-0.1" and d["integration"]["platformRequired"] is False and d["defaultDatabaseBackend"]=="sqlite" and c["applicationId"]==d["id"] and c["endpoints"]==d["endpoints"]'
+          curl -fsS "$url/" | grep -q 'Dashboard'

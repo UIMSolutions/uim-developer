@@ -20,8 +20,14 @@ bool validProjectName(string name) pure nothrow @nogc {
 }
 
 ProjectPlan planProject(string kind, string name, string database = "memory") {
-    enforce(database == "memory" || (kind == "webapp" && (database == "sqlite" || database == "postgres")), "Unsupported database for project kind");
+    enforce(database == "memory" || ((kind == "webapp" || kind == "neko-app") && (database == "sqlite" || database == "postgres")), "Unsupported database for project kind");
     enforce(validProjectName(name), "Project name must be lowercase ASCII, start with a letter, and contain only letters, digits or hyphens");
+    if (kind == "neko-app") {
+        auto plan = planProject("webapp", name, database);
+        import uim.developer.scaffolding.neko : extendNeko;
+        extendNeko(plan, "project_" ~ name.replace("-", "_"));
+        return plan;
+    }
     if (kind == "webapp") {
         import uim.developer.scaffolding.webapp : webappPlan;
         auto plan = webappPlan(name);

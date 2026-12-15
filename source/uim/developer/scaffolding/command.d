@@ -4,17 +4,17 @@ import uim.developer.scaffolding.plan : planProject;
 import uim.developer.scaffolding.writer : writeProject;
 
 CommandResult newProject(string[] args) {
-    enum usage = "Usage: uim new <library|application|service|webapp> <name> [--dry-run] [--database memory|sqlite|postgres (webapp only)]\n";
+    enum usage = "Usage: uim new <library|application|service|webapp|neko-app> <name> [--dry-run] [--database memory|sqlite|postgres (webapp/neko-app only)]\n";
     if (args.length < 2)
         return CommandResult(2, "", usage);
     import uim.developer.scaffolding.plan : validProjectName;
-    if (!validProjectName(args[1]) || (args[0] != "library" && args[0] != "application" && args[0] != "service" && args[0] != "webapp"))
+    if (!validProjectName(args[1]) || (args[0] != "library" && args[0] != "application" && args[0] != "service" && args[0] != "webapp" && args[0] != "neko-app"))
         return CommandResult(2, "", usage ~ "Invalid project kind or name\n");
     bool dryRun, databaseSeen;
-    string database = "memory";
+    string database = args[0] == "neko-app" ? "sqlite" : "memory";
     for (size_t i = 2; i < args.length; ++i) {
         if (args[i] == "--dry-run" && !dryRun) dryRun = true;
-        else if (args[i] == "--database" && !databaseSeen && i + 1 < args.length && args[0] == "webapp") {
+        else if (args[i] == "--database" && !databaseSeen && i + 1 < args.length && (args[0] == "webapp" || args[0] == "neko-app")) {
             databaseSeen = true;
             database = args[++i];
             if (database != "memory" && database != "sqlite" && database != "postgres") return CommandResult(2, "", usage);
@@ -38,4 +38,6 @@ unittest {
     assert(result.exitCode == 0 && result.output.canFind("sample/dub.sdl"));
     assert(newProject(["library", "../bad"]).exitCode == 2);
     assert(newProject(["library", "sample", "--force"]).exitCode == 2);
+    assert(newProject(["neko-app", "sample", "--dry-run"]).output.canFind("contracts/integration.json"));
+    assert(newProject(["neko-app", "sample", "--database", "invalid"]).exitCode == 2);
 }
