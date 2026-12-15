@@ -43,7 +43,8 @@ private extern(C) {
     const(char)* sqlite3_errmsg(sqlite3*);
     int sqlite3_prepare_v2(sqlite3*, const(char)*, int, sqlite3_stmt**, const(char)**);
     int sqlite3_finalize(sqlite3_stmt*);
-    int sqlite3_bind_text(sqlite3_stmt*, int, const(char)*, int, extern(C) void function(void*));
+    alias SQLiteDestructor = void function(void*);
+    int sqlite3_bind_text(sqlite3_stmt*, int, const(char)*, int, SQLiteDestructor);
     int sqlite3_step(sqlite3_stmt*);
     const(ubyte)* sqlite3_column_text(sqlite3_stmt*, int);
     int sqlite3_column_bytes(sqlite3_stmt*, int);
@@ -85,7 +86,7 @@ private class Connection {
     }
     void bind(sqlite3_stmt* stmt, int index, string value) {
         // SQLITE_TRANSIENT instructs SQLite to copy the buffer immediately.
-        auto transient = cast(extern(C) void function(void*)) cast(void*) -1;
+        auto transient = cast(SQLiteDestructor) cast(void*) -1;
         enforce(value.length <= int.max, "SQLite input too long");
         check(sqlite3_bind_text(stmt, index, value.toStringz, cast(int)value.length, transient));
     }
