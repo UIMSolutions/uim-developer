@@ -264,3 +264,20 @@ jobs:
           "$cli" generate repository Warehouse --project sample-neko --key code
           dub build --compiler="$DC"
           dub test --compiler="$DC"
+          "$cli" generate usecase Material --project sample-neko --dry-run
+          target=source/project_sample_neko/application/usecases/manage_material.d
+          test ! -e "$target"
+          "$cli" generate usecase Material --project sample-neko
+          cp "$target" original-usecase.d
+          rc=0
+          "$cli" generate usecase Material --project sample-neko || rc=$?
+          test "$rc" -eq 1
+          cmp "$target" original-usecase.d
+          rm original-usecase.d
+          "$cli" generate usecase Warehouse --project sample-neko
+          rc=0
+          "$cli" generate usecase Missing --project sample-neko || rc=$?
+          test "$rc" -eq 1
+          test ! -e source/project_sample_neko/application/usecases/manage_missing.d
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
