@@ -95,7 +95,7 @@ unittest {
             return true;
         }
     }
-    bool reject(const ref @ENTITY@ item) { return false; }
+    static bool reject(const ref @ENTITY@ item) { return false; }
     auto repo = new FakeRepository;
     auto service = new @ENTITY@UseCases(repo);
     auto rejecting = new @ENTITY@UseCases(repo, &reject);
