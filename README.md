@@ -69,3 +69,7 @@ After generating an entity and repository, run `uim generate usecase Material --
 ## SQL schema generation
 
 `uim generate schema Material --project neko-material --database sqlite --field id:UUID --field description:string --unique description` generates initial DDL for an unchanged generated entity with matching fields. Use postgres for PostgreSQL, --key to select the primary key, --dry-run to preview. Never executes SQL. See docs/architecture/schema-generator.md.
+
+## Persistence generation
+
+`uim generate persistence Material --project neko-material --database memory` generates an instance-local in-memory adapter for the canonical generated repository. Use the same `--key` as the repository. No SQL or runtime registration; see docs/architecture/persistence-generator.md.

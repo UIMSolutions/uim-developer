@@ -230,6 +230,23 @@ jobs:
           "$cli" generate schema Material --project sample-neko --database sqlite --field id:string || rc=$?
           test "$rc" -eq 1
 
+          "$cli" generate persistence Material --project sample-neko --database memory --dry-run
+          target=source/project_sample_neko/infrastructure/persistence/memory_material.d
+          test ! -e "$target"
+          "$cli" generate persistence Material --project sample-neko --database memory
+          "$cli" generate persistence Warehouse --project sample-neko --database memory --key code
+          cp "$target" original-adapter.d
+          rc=0
+          "$cli" generate persistence Material --project sample-neko --database memory || rc=$?
+          test "$rc" -eq 1
+          cmp "$target" original-adapter.d
+          rm original-adapter.d
+          rc=0
+          "$cli" generate persistence Warehouse --project sample-neko --database memory --key id || rc=$?
+          test "$rc" -eq 1
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+
   postgres:
     runs-on: ubuntu-24.04
     strategy:
