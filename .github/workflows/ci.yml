@@ -8,25 +8,11 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         compiler: [ldc-latest, dmd-latest]
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: uim
-          POSTGRES_PASSWORD: ci-only-password
-          POSTGRES_DB: uim_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U uim -d uim_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: dlang-community/setup-dlang@v2
@@ -44,6 +30,14 @@ jobs:
           rc=0
           ./bin/uim unknown || rc=$?
           test "$rc" -eq 2
+      - name: Prepare disposable PostgreSQL 16 database
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16 libsqlite3-dev libpq-dev
+          sudo pg_ctlcluster 16 main start || sudo pg_ctlcluster 16 main status
+          sudo -u postgres psql -p 5432 -v ON_ERROR_STOP=1 -c "CREATE ROLE uim LOGIN PASSWORD 'ci-only-password'"
+          sudo -u postgres createdb -p 5432 -O uim uim_test
+          PGPASSWORD=ci-only-password psql -h 127.0.0.1 -p 5432 -U uim -d uim_test -v ON_ERROR_STOP=1 -c 'SELECT version()'
       - name: Generated project integration tests
         run: |
           cli="$PWD/bin/uim"
@@ -118,8 +112,6 @@ jobs:
           kill "$pid"
           wait "$pid" || true
           cd "$work"
-          sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev libpq-dev postgresql-client
           "$cli" new webapp sample-sqlite --database sqlite --dry-run
           test ! -e sample-sqlite
           "$cli" new webapp sample-sqlite --database sqlite
