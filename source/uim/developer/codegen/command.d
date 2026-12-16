@@ -3,6 +3,7 @@ import uim.developer.cli.registry : CommandResult;
 import uim.developer.modeling.entity;
 import uim.developer.codegen.entity : renderEntity;
 import uim.developer.codegen.repository : renderRepository;
+import uim.developer.codegen.usecase : renderUseCase;
 import uim.developer.codegen.writer : writeEntity;
 import uim.developer.scaffolding.plan : validProjectName;
 import std.exception : enforce;
@@ -11,8 +12,9 @@ import std.file : exists, isFile, isSymlink;
 
 CommandResult generateCode(string[] args) {
     enum usage = "Usage: uim generate entity <Name> --project <project-slug> --field <name:type> [--field <name:type> ...] [--dry-run]\n";
+    if (args.length >= 2 && args[0] == "usecase") return generateUseCase(args[1 .. $]);
     if (args.length >= 2 && args[0] == "repository") return generateRepository(args[1 .. $]);
-    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\n");
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\n");
     EntityModel model;
     model.name = args[1];
     string project;
@@ -94,4 +96,46 @@ unittest {
     auto result = generateCode(["repository","Material","--project","sample","--dry-run"]);
     assert(result.exitCode == 0 && result.output.canFind("typeof(Material.init.id)"));
     assert(generateCode(["repository","Material","--project","sample","--key","version","--dry-run"]).exitCode == 2);
+}
+
+private CommandResult generateUseCase(string[] args) {
+    enum usage = "Usage: uim generate usecase <Name> --project <slug> [--dry-run]\n";
+    string project;
+    bool dryRun;
+    import uim.developer.scaffolding.plan : PlannedFile;
+    PlannedFile file;
+    try {
+        for (size_t i = 1; i < args.length; ++i) {
+            if (args[i] == "--dry-run" && !dryRun) dryRun = true;
+            else if (args[i] == "--project" && !project.length && i + 1 < args.length) {
+                project = args[++i];
+                enforce(validProjectName(project), "Invalid project slug");
+            } else throw new Exception("Unknown, duplicate or incomplete option");
+        }
+        file = renderUseCase(project, args[0]);
+    } catch (Exception e) {
+        return CommandResult(2, "", e.msg ~ "\n" ~ usage);
+    }
+    if (dryRun) return CommandResult(0, file.path ~ "\n\n" ~ file.content, "");
+    try {
+        enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"),
+            "Run in the root of an existing generated project");
+        import std.array : replace;
+        foreach (dependency; [
+            file.path.replace("/application/usecases/manage_", "/domain/entities/entity_"),
+            file.path.replace("/application/usecases/manage_", "/domain/repositories/repository_")]) {
+            enforce(exists(dependency) && isFile(dependency) && !isSymlink(dependency),
+                "Generate the entity and repository first: " ~ dependency);
+        }
+        writeEntity(file);
+        return CommandResult(0, "Created " ~ file.path ~ "\n", "");
+    } catch (Exception e) {
+        return CommandResult(1, "", e.msg ~ "\n");
+    }
+}
+unittest {
+    import std.algorithm : canFind;
+    auto result = generateCode(["usecase","Material","--project","sample","--dry-run"]);
+    assert(result.exitCode == 0 && result.output.canFind("class MaterialUseCases"));
+    assert(generateCode(["usecase","Material","--project","sample","--key","id"]).exitCode == 2);
 }

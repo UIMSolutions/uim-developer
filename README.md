@@ -61,3 +61,7 @@ From an existing generated service/webapp/neko-app root: `uim generate entity Ma
 ## Repository generation
 
 After generating an entity, run `uim generate repository Material --project neko-material` (default key `id`, or `--key materialNumber`). The key type is derived from the entity at compile time. Add `--dry-run` for preview. Generates a domain interface only, not a database adapter.
+
+## Use case generation
+
+After generating an entity and repository, run `uim generate usecase Material --project neko-material` (or add `--dry-run`). Generates a constructor-injected CRUD application service with typed outcomes, optional validation callback and repository test double. No domain-specific validation, automatic HTTP wiring, or persistence adapter. See docs/architecture/usecase-generator.md.
