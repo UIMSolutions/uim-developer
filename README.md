@@ -65,3 +65,7 @@ After generating an entity, run `uim generate repository Material --project neko
 ## Use case generation
 
 After generating an entity and repository, run `uim generate usecase Material --project neko-material` (or add `--dry-run`). Generates a constructor-injected CRUD application service with typed outcomes, optional validation callback and repository test double. No domain-specific validation, automatic HTTP wiring, or persistence adapter. See docs/architecture/usecase-generator.md.
+
+## SQL schema generation
+
+`uim generate schema Material --project neko-material --database sqlite --field id:UUID --field description:string --unique description` generates initial DDL for an unchanged generated entity with matching fields. Use postgres for PostgreSQL, --key to select the primary key, --dry-run to preview. Never executes SQL. See docs/architecture/schema-generator.md.

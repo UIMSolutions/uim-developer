@@ -281,3 +281,20 @@ jobs:
           test ! -e source/project_sample_neko/application/usecases/manage_missing.d
           dub build --compiler="$DC"
           dub test --compiler="$DC"
+          "$cli" generate schema Material --project sample-neko --database sqlite --field id:UUID --field description:string --field quantity:long --field active:bool --field validFrom:Date --field updatedAt:SysTime --unique description --dry-run
+          test ! -e schema
+          for db in sqlite postgres; do
+            "$cli" generate schema Material --project sample-neko --database "$db" --field id:UUID --field description:string --field quantity:long --field active:bool --field validFrom:Date --field updatedAt:SysTime --unique description
+          done
+          python3 -c 'import sqlite3; c=sqlite3.connect(":memory:"); c.executescript(open("schema/sqlite_entity_material.sql").read()); c.execute("INSERT INTO entity_material VALUES (?,?,?,?,?,?)",("id1","test",1,1,"2026-01-01","2026-01-01T00:00:00Z")); assert c.execute("SELECT COUNT(*) FROM entity_material").fetchone()[0]==1'
+          python3 -c 'import sqlite3; c=sqlite3.connect(":memory:"); c.executescript(open("schema/sqlite_entity_material.sql").read()); c.execute("INSERT INTO entity_material VALUES (?,?,?,?,?,?)",("id1","test",1,1,"2026-01-01","2026-01-01T00:00:00Z")); exec("try:\n c.execute(\"INSERT INTO entity_material VALUES (?,?,?,?,?,?)\",(\"id2\",\"test\",1,1,\"date\",\"time\"))\nexcept sqlite3.IntegrityError:\n pass\nelse:\n raise AssertionError(\"unique constraint missing\")")'
+          export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=uim PGDATABASE=uim_test PGPASSWORD=ci-only-password
+          { echo BEGIN\;; cat schema/postgres_entity_material.sql; echo ROLLBACK\;; } | psql -v ON_ERROR_STOP=1
+          cp schema/sqlite_entity_material.sql original-schema.sql
+          rc=0
+          "$cli" generate schema Material --project sample-neko --database sqlite --field id:UUID --field description:string --field quantity:long --field active:bool --field validFrom:Date --field updatedAt:SysTime || rc=$?
+          test "$rc" -eq 1
+          cmp schema/sqlite_entity_material.sql original-schema.sql
+          rc=0
+          "$cli" generate schema Material --project sample-neko --database sqlite --field id:string || rc=$?
+          test "$rc" -eq 1
