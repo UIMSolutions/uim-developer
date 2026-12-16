@@ -2,7 +2,7 @@ module uim.developer.codegen.usecase;
 import uim.developer.modeling.entity : validIdentifier;
 import uim.developer.scaffolding.plan : PlannedFile, validProjectName;
 import std.array : replace;
-import std.ascii : toLower;
+import uim.foundation.strings.lower : lower;
 import std.exception : enforce;
 
 PlannedFile renderUseCase(string project, string entity) {
@@ -10,8 +10,7 @@ PlannedFile renderUseCase(string project, string entity) {
     enforce(validIdentifier(entity) && entity[0] >= 'A' && entity[0] <= 'Z',
         "Invalid entity name");
     auto ns = "project_" ~ project.replace("-", "_");
-    string leaf;
-    foreach (c; entity) leaf ~= toLower(c);
+    auto leaf = lower(entity);
     auto code = (q"END
 module @NS@.application.usecases.manage_@LEAF@;
 

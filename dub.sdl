@@ -9,3 +9,5 @@ sourcePaths "source"
 importPaths "source"
 
 stringImportPaths "resources/vendor/tabler"
+
+dependency "uim-foundation" repository="git+https://github.com/UIMSolutions/uim-foundation.git" version="ededb0c9518836f70333ca8b211225375367c756"
