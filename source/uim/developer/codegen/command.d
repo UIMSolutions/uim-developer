@@ -184,7 +184,9 @@ private CommandResult generateSchema(string[] args) {
         enforce(exists(entityFile.path) && isFile(entityFile.path) && !isSymlink(entityFile.path)
             && readText(entityFile.path) == entityFile.content,
             "Fields must match an unchanged generated entity; review custom entities manually");
-        if (!exists("schema") && !isSymlink("schema")) mkdir("schema");
+        // exists follows symlinks; mkdir fails safely for a dangling symlink.
+        // Do not call isSymlink on a missing path (Phobos throws FileException).
+        if (!exists("schema")) mkdir("schema");
         enforce(!isSymlink("schema") && isDir("schema"), "Expected non-symlink schema directory");
         writeEntity(file);
         return CommandResult(0, "Created " ~ file.path ~ "\n", "");
