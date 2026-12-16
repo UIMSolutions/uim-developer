@@ -2,7 +2,7 @@ module uim.developer.codegen.repository;
 import uim.developer.modeling.entity : validIdentifier;
 import uim.developer.scaffolding.plan : PlannedFile, validProjectName;
 import std.array : replace;
-import std.ascii : toLower;
+import uim.foundation.strings.lower : lower;
 import std.exception : enforce;
 
 /// Derive the key type from the existing entity at D compile time.
@@ -13,8 +13,7 @@ PlannedFile renderRepository(string project, string entity, string key = "id") {
         "Invalid entity name");
     enforce(validIdentifier(key), "Invalid key field");
     auto ns = "project_" ~ project.replace("-", "_");
-    string leaf;
-    foreach (c; entity) leaf ~= toLower(c);
+    auto leaf = lower(entity);
     auto code = "module " ~ ns ~ ".domain.repositories.repository_" ~ leaf ~ ";\n\n"
         ~ "import " ~ ns ~ ".domain.entities.entity_" ~ leaf ~ " : " ~ entity ~ ";\n\n"
         ~ "alias " ~ entity ~ "Key = typeof(" ~ entity ~ ".init." ~ key ~ ");\n"

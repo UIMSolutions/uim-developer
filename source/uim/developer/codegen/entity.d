@@ -2,7 +2,7 @@ module uim.developer.codegen.entity;
 import uim.developer.modeling.entity;
 import uim.developer.scaffolding.plan : PlannedFile, validProjectName;
 import std.array : replace;
-import std.ascii : toLower;
+import uim.foundation.strings.lower : lower;
 import std.exception : enforce;
 
 private string dType(DataType type) {
@@ -25,8 +25,7 @@ PlannedFile renderEntity(string project, EntityModel model) {
     enforce(validProjectName(project), "Invalid project name");
     validate(model);
     auto ns = "project_" ~ project.replace("-", "_");
-    string leaf = "entity_";
-    foreach (c; model.name) leaf ~= toLower(c);
+    auto leaf = "entity_" ~ lower(model.name);
     string code = "module " ~ ns ~ ".domain.entities." ~ leaf ~ ";\n\n";
     bool uuid, date, time;
     foreach (field; model.fields) {

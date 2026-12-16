@@ -1,15 +1,9 @@
 module uim.developer.codegen.schema;
 import uim.developer.modeling.entity;
 import uim.developer.scaffolding.plan : PlannedFile, validProjectName;
-import std.ascii : toLower;
+import uim.foundation.strings.lower : lower;
 import std.exception : enforce;
 import std.algorithm : canFind;
-
-private string lower(string name) {
-    string result;
-    foreach (c; name) result ~= toLower(c);
-    return result;
-}
 
 private string sqlType(DataType type, bool pg, string column) {
     final switch (type) {
