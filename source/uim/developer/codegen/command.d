@@ -7,6 +7,7 @@ import uim.developer.codegen.usecase : renderUseCase;
 import uim.developer.codegen.schema : renderSchema;
 import uim.developer.codegen.persistence : renderMemoryRepository;
 import uim.developer.codegen.sqlite : renderSQLiteRepository;
+import uim.developer.codegen.postgres : renderPostgresRepository;
 import uim.developer.codegen.writer : writeEntity;
 import uim.developer.scaffolding.plan : validProjectName;
 import std.exception : enforce;
@@ -216,7 +217,7 @@ unittest {
 }
 
 private CommandResult generatePersistence(string[] args) {
-    enum usage = "Usage: uim generate persistence <Name> --project <slug> --database memory|sqlite [--key field] [--field name:type ...] [--unique field] [--dry-run]\n";
+    enum usage = "Usage: uim generate persistence <Name> --project <slug> --database memory|sqlite|postgres [--key field] [--field name:type ...] [--unique field] [--dry-run]\n";
     string project, database, key = "id";
     bool dryRun, keySeen;
     EntityModel model;
@@ -246,7 +247,8 @@ private CommandResult generatePersistence(string[] args) {
             enforce(!model.fields.length && !uniqueFields.length, "Memory adapter does not take fields or unique constraints");
             file = renderMemoryRepository(project, args[0], key);
         } else if (database == "sqlite") file = renderSQLiteRepository(project, model, key, uniqueFields);
-        else throw new Exception("Expected memory or sqlite");
+        else if (database == "postgres") file = renderPostgresRepository(project, model, key, uniqueFields);
+        else throw new Exception("Expected memory, sqlite or postgres");
         port = renderRepository(project, args[0], key);
     } catch (Exception e) {
         return CommandResult(2, "", e.msg ~ "\n" ~ usage);
@@ -262,17 +264,17 @@ private CommandResult generatePersistence(string[] args) {
         enforce(exists(port.path) && isFile(port.path) && !isSymlink(port.path)
             && readText(port.path) == port.content,
             "Repository must match canonical generated port and key; custom ports require manual adapter");
-        if (database == "sqlite") {
+        if (database != "memory") {
             auto entityFile = renderEntity(project, model);
-            auto schemaFile = renderSchema(project, model, "sqlite", key, uniqueFields);
+            auto schemaFile = renderSchema(project, model, database, key, uniqueFields);
             enforce(readText(entityPath) == entityFile.content, "Entity differs from canonical model");
             enforce(exists(schemaFile.path) && isFile(schemaFile.path) && !isSymlink(schemaFile.path)
-                && readText(schemaFile.path) == schemaFile.content, "Generate matching SQLite schema first");
+                && readText(schemaFile.path) == schemaFile.content, "Generate matching database schema first");
             import std.path : dirName, buildPath;
-            foreach (name; ["sqlitecore.d", "sqlitecodec.d"]) {
+            foreach (name; [database ~ "core.d", database ~ "codec.d"]) {
                 auto dependency = buildPath(dirName(file.path), name);
                 enforce(exists(dependency) && isFile(dependency) && !isSymlink(dependency),
-                    "SQLite runtime missing; use a newly generated SQLite-enabled project");
+                    "Database runtime missing; use a newly generated database-enabled project");
             }
         }
         writeEntity(file);

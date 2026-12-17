@@ -400,3 +400,41 @@ jobs:
           "$cli" generate schema Material --project sample-postgres --database postgres --field id:UUID --field description:string --field quantity:long --field active:bool --field validFrom:Date --field updatedAt:SysTime --unique description
           export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=uim PGDATABASE=uim_test PGPASSWORD=ci-only-password
           { echo BEGIN\;; cat schema/postgres_entity_material.sql; echo ROLLBACK\;; } | psql -v ON_ERROR_STOP=1
+          "$cli" generate entity Stock --project sample-postgres --field id:UUID --field name:string --field quantity:ulong --field active:bool
+          "$cli" generate metadata Stock --project sample-postgres --field id:UUID --field name:string --field quantity:ulong --field active:bool
+          stock=source/project_sample_postgres/domain/entities/entity_stock.d
+          cp "$stock" "$work/original-stock.d"
+          rm "$stock"
+          "$cli" generate entity --model metadata/entity_stock.json --project sample-postgres
+          cmp "$stock" "$work/original-stock.d"
+          "$cli" generate repository --model metadata/entity_stock.json --project sample-postgres
+          "$cli" generate schema --model metadata/entity_stock.json --project sample-postgres --database postgres
+          "$cli" generate persistence --model metadata/entity_stock.json --project sample-postgres --database postgres
+          psql -v ON_ERROR_STOP=1 -f schema/postgres_entity_stock.sql
+          cat > source/project_sample_postgres/infrastructure/persistence/postgres_generated_test.d <<'DTEST'
+          module project_sample_postgres.infrastructure.persistence.postgres_generated_test;
+          unittest {
+              import std.process : environment;
+              if (environment.get("UIM_TEST_POSTGRES_CORE", "") == "1") {
+                  import project_sample_postgres.infrastructure.persistence.postgres_stock;
+                  import project_sample_postgres.domain.entities.entity_stock;
+                  import std.uuid : randomUUID;
+                  auto repo = new PostgresStockRepository;
+                  auto item = Stock(randomUUID(), "O'Brien", ulong.max, true);
+                  Stock found;
+                  assert(!repo.find(item.id, found));
+                  assert(!repo.update(item));
+                  assert(repo.create(item));
+                  assert(!repo.create(item));
+                  auto reopened = new PostgresStockRepository;
+                  assert(reopened.find(item.id, found) && found == item);
+                  item.quantity = 0;
+                  assert(reopened.update(item));
+                  assert(repo.list() == [item]);
+                  assert(repo.remove(item.id));
+                  assert(!repo.remove(item.id));
+              }
+          }
+          DTEST
+          dub build --compiler="$DC"
+          UIM_TEST_POSTGRES_CORE=1 dub test --compiler="$DC"
