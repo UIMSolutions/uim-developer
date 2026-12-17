@@ -73,3 +73,5 @@ After generating an entity and repository, run `uim generate usecase Material --
 ## Persistence generation
 
 `uim generate persistence Material --project neko-material --database memory` generates an instance-local in-memory adapter for the canonical generated repository. Use the same `--key` as the repository. No SQL or runtime registration; see docs/architecture/persistence-generator.md.
+
+SQLite persistence generation: see [SQLite repository generator](docs/architecture/sqlite-repository-generator.md). Requires matching entity, repository, schema and SQLite runtime modules; schema application is explicit.
