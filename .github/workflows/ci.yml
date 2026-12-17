@@ -247,6 +247,58 @@ jobs:
           dub build --compiler="$DC"
           dub test --compiler="$DC"
 
+          "$cli" generate entity Stock --project sample-neko --field id:UUID --field name:string --field quantity:long --field active:bool
+          "$cli" generate repository Stock --project sample-neko
+          "$cli" generate schema Stock --project sample-neko --database sqlite --field id:UUID --field name:string --field quantity:long --field active:bool
+          "$cli" generate persistence Stock --project sample-neko --database sqlite --field id:UUID --field name:string --field quantity:long --field active:bool --dry-run
+          test ! -e source/project_sample_neko/infrastructure/persistence/sqlite_stock.d
+          "$cli" generate persistence Stock --project sample-neko --database sqlite --field id:UUID --field name:string --field quantity:long --field active:bool
+          "$cli" generate schema Warehouse --project sample-neko --database sqlite --field code:string --key code
+          "$cli" generate persistence Warehouse --project sample-neko --database sqlite --field code:string --key code
+          cat > source/project_sample_neko/infrastructure/persistence/sqlite_generated_test.d <<'DTEST'
+          module project_sample_neko.infrastructure.persistence.sqlite_generated_test;
+          unittest {
+              import project_sample_neko.infrastructure.persistence.sqlitecore;
+              import project_sample_neko.infrastructure.persistence.sqlite_stock;
+              import project_sample_neko.infrastructure.persistence.sqlite_warehouse;
+              import project_sample_neko.domain.entities.entity_stock;
+              import project_sample_neko.domain.entities.entity_warehouse;
+              import std.file : tempDir, mkdir, rmdirRecurse, readText;
+              import std.path : buildPath;
+              import std.uuid : randomUUID;
+              auto dir = buildPath(tempDir(), "uim-generated-" ~ randomUUID().toString());
+              mkdir(dir);
+              scope(exit) rmdirRecurse(dir);
+              auto path = buildPath(dir, "test.sqlite3");
+              auto c = new Connection(path);
+              c.exec(readText("schema/sqlite_entity_stock.sql"));
+              c.exec(readText("schema/sqlite_entity_warehouse.sql"));
+              c.close();
+              auto repo = new SQLiteStockRepository(path);
+              auto id = randomUUID();
+              Stock item = Stock(id, "O'Brien", long.min, true);
+              Stock found;
+              assert(repo.list().length == 0);
+              assert(!repo.find(id, found));
+              assert(!repo.update(item));
+              assert(repo.create(item));
+              assert(!repo.create(item));
+              auto reopened = new SQLiteStockRepository(path);
+              assert(reopened.find(id, found) && found == item);
+              item.quantity = 42;
+              assert(reopened.update(item));
+              assert(repo.list() == [item]);
+              assert(repo.remove(id));
+              assert(!repo.remove(id));
+              auto warehouse = new SQLiteWarehouseRepository(path);
+              assert(warehouse.create(Warehouse("A")));
+              assert(warehouse.update(Warehouse("A")));
+              assert(warehouse.remove("A"));
+          }
+          DTEST
+          dub build --compiler="$DC"
+          dub test --compiler="$DC"
+
   postgres:
     runs-on: ubuntu-24.04
     strategy:
