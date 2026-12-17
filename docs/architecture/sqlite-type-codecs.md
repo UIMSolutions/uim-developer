@@ -1,0 +1,3 @@
+# SQLite type codecs 0.3.5b.2
+
+Generated sqlitecodec.d uses the package-internal sqlitecore. Native binding for bool/int/uint/long/float/double; validated UTF-8 TEXT, canonical UUID and ISO extended Date. Reads reject NULL, unexpected storage classes, out-of-range integers, invalid booleans, noncanonical UUID/date and lossy float narrowing. Nonfinite reals rejected; signed zero not guaranteed. SQLite STRICT and explicit schema required. SysTime, ulong and Decimal deliberately unsupported until precision and encoding contracts are defined. No automatic adapter generation or migration. Generated round-trip unittest runs against a disposable SQLite database in existing LDC/DMD project integration jobs.
