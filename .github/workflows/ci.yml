@@ -247,6 +247,9 @@ jobs:
           dub build --compiler="$DC"
           dub test --compiler="$DC"
 
+      - name: Model-driven generation integration tests
+        run: bash scripts/test-model-generation.sh "$PWD/bin/uim" "$DC"
+
   postgres:
     runs-on: ubuntu-24.04
     strategy:

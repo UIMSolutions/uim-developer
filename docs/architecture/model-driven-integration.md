@@ -1,0 +1,3 @@
+# Model-driven integration gate (Batch 42.7c)
+
+Both LDC and DMD build jobs run `scripts/test-model-generation.sh`. It generates a Neko SQLite project, exports a catalog with a non-default identity, recreates the entity byte-for-byte, generates repository, use case, memory persistence and SQLite/PostgreSQL DDL, executes SQLite DDL and checks uniqueness, rejects a conflicting key and overwrite, and compiles/tests the generated project. PostgreSQL DDL is rendered but this script does not execute it against PostgreSQL; the existing separate PostgreSQL integration job remains mandatory. This does not yet verify arbitrary modified entity source against imported catalogs.
