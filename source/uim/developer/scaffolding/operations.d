@@ -57,8 +57,6 @@ bool persistenceReady() {
 ";
         }
         if (file.path == root ~ "infrastructure/persistence/sqlite.d") {
-            file.content = file.content.replace("this(string path) {", "this(string path, bool create = true) {")
-                .replace("OPEN_READWRITE | OPEN_CREATE | OPEN_FULLMUTEX", "OPEN_READWRITE | (create ? OPEN_CREATE : 0) | OPEN_FULLMUTEX");
             file.content ~= q"END
 
 // Probe never creates a missing database or reads the whole dataset.

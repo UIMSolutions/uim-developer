@@ -24,17 +24,14 @@ package void extendSQLite(ref ProjectPlan plan, string ns) {
         if (file.path == ".gitignore") file.content ~= "*.sqlite3\n*.sqlite3-*\n";
         if (file.path == "README.md") file.content ~= "\nSQLite variant overrides the memory adapter. Install libsqlite3-dev (Debian/Ubuntu) or sqlite-devel (RHEL). UIM_DB_PATH defaults to items.sqlite3 in the working directory. Use a protected writable directory and back up the database. Container volume /data. Single-user demo; no authentication. Database failures propagate as server errors. SQLite calls are synchronous. The database is not encrypted by this template.\n";
     }
-    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/sqlite.d", (q"END
-module @MODULE@.infrastructure.persistence.sqlite;
-import @MODULE@.domain.entities.item : Item;
-import @MODULE@.domain.repositories.items : ItemRepository;
+    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/sqlitecore.d", (q"END
+module @MODULE@.infrastructure.persistence.sqlitecore;
 import std.string : toStringz, fromStringz;
-import std.process : environment;
 import std.exception : enforce;
-import std.conv : to;
+import std.algorithm : canFind;
 
 // Minimal private SQLite C ABI binding. No external DUB package required.
-private extern(C) {
+package extern(C) {
     struct sqlite3;
     struct sqlite3_stmt;
     int sqlite3_open_v2(const(char)*, sqlite3**, int, const(char)*);
@@ -51,13 +48,14 @@ private extern(C) {
     int sqlite3_changes(sqlite3*);
     int sqlite3_column_int(sqlite3_stmt*, int);
 }
-private enum OK = 0, ROW = 100, DONE = 101;
+package enum OK = 0, ROW = 100, DONE = 101;
 private enum OPEN_READWRITE = 2, OPEN_CREATE = 4, OPEN_FULLMUTEX = 0x10000;
 
-private class Connection {
+package class Connection {
     sqlite3* db;
-    this(string path) {
-        auto rc = sqlite3_open_v2(path.toStringz, &db, OPEN_READWRITE | OPEN_CREATE | OPEN_FULLMUTEX, null);
+    this(string path, bool create = true) {
+        enforce(path.length && path != ":memory:" && !path.canFind('\0'), "Persistent SQLite path required");
+        auto rc = sqlite3_open_v2(path.toStringz, &db, OPEN_READWRITE | (create ? OPEN_CREATE : 0) | OPEN_FULLMUTEX, null);
         if (rc != OK) {
             if (db !is null) sqlite3_close(db);
             db = null;
@@ -76,14 +74,16 @@ private class Connection {
     }
     sqlite3_stmt* prepare(string sql) {
         sqlite3_stmt* stmt;
+        enforce(db !is null, "SQLite connection closed");
         check(sqlite3_prepare_v2(db, sql.toStringz, -1, &stmt, null));
+        enforce(stmt !is null, "SQLite statement required");
         return stmt;
     }
     void exec(string sql) {
         auto stmt = prepare(sql);
         scope(exit) sqlite3_finalize(stmt);
         auto rc = sqlite3_step(stmt);
-        if (rc != DONE) check(rc);
+        enforce(rc == DONE, "SQLite statement did not finish");
     }
     void bind(sqlite3_stmt* stmt, int index, string value) {
         // SQLITE_TRANSIENT instructs SQLite to copy the buffer immediately.
@@ -93,11 +93,52 @@ private class Connection {
     }
 }
 
-private string column(sqlite3_stmt* stmt, int index) {
+package string column(sqlite3_stmt* stmt, int index) {
     auto ptr = sqlite3_column_text(stmt, index);
     auto len = sqlite3_column_bytes(stmt, index);
     return ptr is null ? "" : (cast(const(char)*)ptr)[0 .. len].idup;
 }
+
+unittest {
+    import std.file : tempDir, mkdir, rmdirRecurse;
+    import std.path : buildPath;
+    import std.uuid : randomUUID;
+    import std.exception : assertThrown;
+    auto dir = buildPath(tempDir(), "uim-sqlite-core-" ~ randomUUID().toString());
+    mkdir(dir);
+    scope(exit) rmdirRecurse(dir);
+    auto path = buildPath(dir, "test.sqlite3");
+    assertThrown(new Connection(path, false));
+    auto c = new Connection(path);
+    scope(exit) c.close();
+    c.exec("CREATE TABLE sample (value TEXT NOT NULL)");
+    {
+        auto stmt = c.prepare("INSERT INTO sample VALUES (?)");
+        scope(exit) sqlite3_finalize(stmt);
+        c.bind(stmt, 1, "O'Brien");
+        assert(sqlite3_step(stmt) == DONE);
+    }
+    {
+        auto stmt = c.prepare("SELECT value FROM sample");
+        scope(exit) sqlite3_finalize(stmt);
+        assert(sqlite3_step(stmt) == ROW);
+        assert(column(stmt, 0) == "O'Brien");
+        assert(sqlite3_step(stmt) == DONE);
+    }
+    assertThrown(c.exec("SELECT value FROM sample"));
+    assertThrown(c.prepare(""));
+}
+END").replace("@MODULE@", ns));
+    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/sqlite.d", (q"END
+module @MODULE@.infrastructure.persistence.sqlite;
+import @MODULE@.domain.entities.item : Item;
+import @MODULE@.domain.repositories.items : ItemRepository;
+import std.string : toStringz, fromStringz;
+import std.process : environment;
+import std.exception : enforce;
+import std.conv : to;
+
+import @MODULE@.infrastructure.persistence.sqlitecore;
 
 package string databasePath() {
     auto path = environment.get("UIM_DB_PATH", "items.sqlite3");
