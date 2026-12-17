@@ -24,15 +24,12 @@ package void extendPostgres(ref ProjectPlan plan, string ns) {
             file.content ~= "\nPostgreSQL variant: default UIM_DATABASE=postgres; memory and sqlite also available. Install libpq-dev (Debian) or libpq-devel (RHEL). Provision a dedicated database and role; configure PGHOST, PGPORT, PGDATABASE, PGUSER and PGPASSFILE using libpq conventions. Use PGSSLMODE=verify-full and PGSSLROOTCERT for remote production connections. Never commit credentials. Schema migration requires DDL rights. No application authentication; local development only. Synchronous per-operation connections, no pool. See docs/postgres.md.\n";
     }
     plan.files ~= PlannedFile("docs/postgres.md", "PostgreSQL uses libpq environment configuration, parameterized SQL, and a dedicated schema-version table. Use a dedicated database with a trusted search_path. Back up before migration. No automatic transfer between backends, no application auth, no online migration or pooling.\n");
-    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/postgres.d", (q"END
-module @MODULE@.infrastructure.persistence.postgres;
-import @MODULE@.domain.entities.item : Item;
-import @MODULE@.domain.repositories.items : ItemRepository;
+    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/postgrescore.d", (q"END
+module @MODULE@.infrastructure.persistence.postgrescore;
 import std.string : toStringz, fromStringz;
-import std.conv : to;
 import std.exception : enforce;
 
-private extern(C) {
+package extern(C) {
     struct PGconn;
     struct PGresult;
     PGconn* PQconnectdb(const(char)*);
@@ -45,11 +42,13 @@ private extern(C) {
     void PQclear(PGresult*);
     int PQntuples(const(PGresult)*);
     char* PQgetvalue(const(PGresult)*, int, int);
+    int PQgetisnull(const(PGresult)*, int, int);
+    int PQnfields(const(PGresult)*);
     char* PQcmdTuples(PGresult*);
 }
-private enum connectionOK = 0, commandOK = 1, tuplesOK = 2;
+package enum connectionOK = 0, commandOK = 1, tuplesOK = 2;
 
-private class Connection {
+package class Connection {
     PGconn* handle;
     this() {
         // libpq reads PG* variables and password files; no credentials in code.
@@ -63,9 +62,12 @@ private class Connection {
         if (handle !is null) { PQfinish(handle); handle = null; }
     }
     PGresult* query(string sql, string[] args = null) {
+        import std.algorithm : canFind;
+        enforce(handle !is null, "PostgreSQL connection closed");
+        enforce(sql.length && !sql.canFind('\0'), "Invalid PostgreSQL statement");
+        enforce(args.length <= 65535, "Too many PostgreSQL parameters");
         const(char)*[] values;
         foreach (arg; args) {
-            import std.algorithm : canFind;
             enforce(!arg.canFind('\0'), "NUL in PostgreSQL parameter");
             values ~= arg.toStringz;
         }
@@ -87,9 +89,44 @@ private class Connection {
         PQclear(result);
     }
 }
-private string value(PGresult* result, int row, int col) {
+package string value(PGresult* result, int row, int col) {
+    enforce(result !is null && row >= 0 && row < PQntuples(result)
+        && col >= 0 && col < PQnfields(result), "Invalid PostgreSQL result index");
+    enforce(PQgetisnull(result, row, col) == 0, "Unexpected PostgreSQL NULL");
     return PQgetvalue(result, row, col).fromStringz.idup;
 }
+
+unittest {
+    import std.exception : assertThrown;
+    // The existing PostgreSQL integration job provisions a disposable DB.
+    // Avoid connecting during ordinary unit tests without explicit opt-in.
+    import std.process : environment;
+    if (environment.get("UIM_TEST_POSTGRES_CORE", "") == "1") {
+        auto c = new Connection;
+        scope(exit) c.close();
+        auto result = c.query("SELECT $1::text, NULL::text", ["O'Brien"]);
+        scope(exit) PQclear(result);
+        assert(PQntuples(result) == 1);
+        assert(value(result, 0, 0) == "O'Brien");
+        assertThrown(value(result, 0, 1));
+        assertThrown(value(result, 1, 0));
+        assertThrown(c.query("SELECT $1::text", ["bad\0value"]));
+        assertThrown(c.query(""));
+        c.close();
+        assertThrown(c.query("SELECT 1"));
+    }
+}
+END").replace("@MODULE@", ns));
+    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/postgres.d", (q"END
+module @MODULE@.infrastructure.persistence.postgres;
+import @MODULE@.domain.entities.item : Item;
+import @MODULE@.domain.repositories.items : ItemRepository;
+import std.string : toStringz, fromStringz;
+import std.conv : to;
+import std.exception : enforce;
+
+import @MODULE@.infrastructure.persistence.postgrescore;
+
 private void rollback(Connection c) {
     try { c.exec("ROLLBACK"); } catch (Exception) {}
 }
