@@ -45,7 +45,7 @@ string[] expandModelArguments(string[] args) {
     auto imported = importModelCatalog(cast(string)data.idup);
     string[] result = [kind, imported.model.name];
     result ~= options;
-    if (kind == "entity" || kind == "schema" || (kind == "persistence" && database == "sqlite")) {
+    if (kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
         import uim.developer.modeling.emf : toEmfMetadata;
         foreach (field; toEmfMetadata(imported.model, imported.key).fields)
             result ~= ["--field", field.name ~ ":" ~ field.typeName];
