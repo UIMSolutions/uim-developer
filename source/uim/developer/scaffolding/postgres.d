@@ -52,7 +52,7 @@ package class Connection {
     PGconn* handle;
     this() {
         // libpq reads PG* variables and password files; no credentials in code.
-        handle = PQconnectdb("connect_timeout=5 application_name=uim-webapp");
+        handle = PQconnectdb("connect_timeout=5 application_name=uim-webapp client_encoding=UTF8 options='-c DateStyle=ISO,YMD -c extra_float_digits=3'");
         if (handle is null || PQstatus(handle) != connectionOK) {
             close();
             throw new Exception("PostgreSQL connection failed");
@@ -114,6 +114,102 @@ unittest {
         assertThrown(c.query(""));
         c.close();
         assertThrown(c.query("SELECT 1"));
+    }
+}
+END").replace("@MODULE@", ns));
+    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/postgrescodec.d", (q"END
+module @MODULE@.infrastructure.persistence.postgrescodec;
+import @MODULE@.infrastructure.persistence.postgrescore;
+import std.conv : to;
+import std.exception : enforce;
+import std.format : format;
+import std.math : isFinite;
+import std.uuid : UUID;
+import std.datetime : Date;
+import std.utf : validate;
+import std.algorithm : canFind;
+
+/// Text protocol parameters; the SQL context must specify the native type.
+package string encodeValue(T)(T input) {
+    static if (is(T == string)) {
+        validate(input);
+        enforce(!input.canFind('\0'), "NUL in PostgreSQL text");
+        return input;
+    } else static if (is(T == bool)) return input ? "true" : "false";
+    else static if (is(T == int) || is(T == uint) || is(T == long) || is(T == ulong))
+        return input.to!string;
+    else static if (is(T == float) || is(T == double)) {
+        enforce(isFinite(input), "Nonfinite PostgreSQL real");
+        static if (is(T == float)) return format("%.9g", input);
+        else return format("%.17g", input);
+    } else static if (is(T == UUID)) return input.toString();
+    else static if (is(T == Date)) {
+        enforce(input.year >= 1 && input.year <= 9999, "Date outside supported AD range");
+        return input.toISOExtString();
+    } else static assert(false, "Unsupported PostgreSQL codec");
+}
+
+package T decodeValue(T)(string text) {
+    static if (is(T == string)) return encodeValue(text);
+    else static if (is(T == bool)) {
+        enforce(text == "t" || text == "f", "Invalid PostgreSQL boolean");
+        return text == "t";
+    } else static if (is(T == int) || is(T == uint) || is(T == long) || is(T == ulong)) {
+        auto result = text.to!T;
+        enforce(result.to!string == text, "Noncanonical or out-of-range integer");
+        return result;
+    } else static if (is(T == float) || is(T == double)) {
+        auto result = text.to!T;
+        enforce(isFinite(result), "Nonfinite PostgreSQL real");
+        return result;
+    } else static if (is(T == UUID)) {
+        auto result = UUID(text);
+        enforce(result.toString() == text, "Noncanonical UUID");
+        return result;
+    } else static if (is(T == Date)) {
+        auto result = Date.fromISOExtString(text);
+        enforce(encodeValue(result) == text, "Noncanonical date");
+        return result;
+    } else static assert(false, "Unsupported PostgreSQL codec");
+}
+
+package T readValue(T)(PGresult* result, int row, int col) {
+    return decodeValue!T(value(result, row, col));
+}
+
+unittest {
+    import std.exception : assertThrown;
+    import std.process : environment;
+    import std.uuid : randomUUID;
+    assertThrown(decodeValue!uint("-1"));
+    assertThrown(decodeValue!int("2147483648"));
+    assertThrown(decodeValue!ulong("18446744073709551616"));
+    assertThrown(decodeValue!bool("1"));
+    assertThrown(encodeValue(double.nan));
+    assertThrown(encodeValue("bad\0text"));
+    assertThrown(decodeValue!ulong("1.5"));
+    if (environment.get("UIM_TEST_POSTGRES_CORE", "") == "1") {
+        auto c = new Connection;
+        scope(exit) c.close();
+        c.exec("SET DateStyle TO ISO, YMD");
+        c.exec("SET extra_float_digits TO 3");
+        auto id = randomUUID();
+        auto day = Date(2024, 2, 29);
+        auto result = c.query("SELECT $1::text, $2::boolean, $3::integer, $4::bigint, $5::bigint, $6::numeric(20,0), $7::real, $8::double precision, $9::uuid, $10::date",
+            [encodeValue("O'Brien — ä"), encodeValue(true), encodeValue(int.min),
+             encodeValue(uint.max), encodeValue(long.min), encodeValue(ulong.max),
+             encodeValue(0.1234567f), encodeValue(0.1), encodeValue(id), encodeValue(day)]);
+        scope(exit) PQclear(result);
+        assert(readValue!string(result, 0, 0) == "O'Brien — ä");
+        assert(readValue!bool(result, 0, 1));
+        assert(readValue!int(result, 0, 2) == int.min);
+        assert(readValue!uint(result, 0, 3) == uint.max);
+        assert(readValue!long(result, 0, 4) == long.min);
+        assert(readValue!ulong(result, 0, 5) == ulong.max);
+        assert(readValue!float(result, 0, 6) == 0.1234567f);
+        assert(readValue!double(result, 0, 7) == 0.1);
+        assert(readValue!UUID(result, 0, 8) == id);
+        assert(readValue!Date(result, 0, 9) == day);
     }
 }
 END").replace("@MODULE@", ns));
