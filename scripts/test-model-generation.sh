@@ -22,6 +22,7 @@ for kind in repository usecase; do
 done
 "$cli" generate persistence --model "$model" --project model-sample --database memory
 "$cli" generate schema --model "$model" --project model-sample --database sqlite
+"$cli" generate persistence --model "$model" --project model-sample --database sqlite
 "$cli" generate schema --model "$model" --project model-sample --database postgres
 python3 - <<'PY'
 import json, sqlite3
@@ -47,5 +48,35 @@ rc=0
 "$cli" generate entity --model "$model" --project model-sample || rc=$?
 test "$rc" -eq 1
 cmp "$entity" "$work/original.d"
+cat > source/project_model_sample/infrastructure/persistence/model_sqlite_test.d <<'DTEST'
+module project_model_sample.infrastructure.persistence.model_sqlite_test;
+unittest {
+    import project_model_sample.infrastructure.persistence.sqlitecore;
+    import project_model_sample.infrastructure.persistence.sqlite_warehouse;
+    import project_model_sample.domain.entities.entity_warehouse;
+    import std.file : tempDir, mkdir, rmdirRecurse, readText;
+    import std.path : buildPath;
+    import std.uuid : randomUUID;
+    auto dir = buildPath(tempDir(), "uim-model-sqlite-" ~ randomUUID().toString());
+    mkdir(dir);
+    scope(exit) rmdirRecurse(dir);
+    auto path = buildPath(dir, "test.sqlite3");
+    auto c = new Connection(path);
+    c.exec(readText("schema/sqlite_entity_warehouse.sql"));
+    c.close();
+    auto repo = new SQLiteWarehouseRepository(path);
+    Warehouse item = Warehouse("A", 3);
+    Warehouse found;
+    assert(repo.create(item));
+    assert(!repo.create(item));
+    auto reopened = new SQLiteWarehouseRepository(path);
+    assert(reopened.find("A", found) && found == item);
+    item.quantity = 4;
+    assert(reopened.update(item));
+    assert(repo.list() == [item]);
+    assert(repo.remove("A"));
+    assert(!repo.remove("A"));
+}
+DTEST
 dub build --compiler="$compiler"
 dub test --compiler="$compiler"

@@ -15,6 +15,7 @@ string[] expandModelArguments(string[] args) {
         "Unsupported model-driven generator");
     // Parse option boundaries rather than scanning option values as flags.
     string[] options;
+    string database;
     for (size_t i = 3; i < args.length; ++i) {
         auto option = args[i];
         if (option == "--dry-run") {
@@ -23,8 +24,12 @@ string[] expandModelArguments(string[] args) {
         }
         enforce(option == "--project" ||
             (option == "--database" && (kind == "schema" || kind == "persistence")) ||
-            (option == "--unique" && kind == "schema"), "Unsupported option in model mode: " ~ option);
+            (option == "--unique" && (kind == "schema" || kind == "persistence")), "Unsupported option in model mode: " ~ option);
         enforce(i + 1 < args.length && !args[i+1].startsWithOption(), "Missing option value");
+        if (option == "--database") {
+            enforce(!database.length, "Duplicate database option");
+            database = args[i+1];
+        }
         options ~= [option, args[++i]];
     }
     import std.file : isFile, isSymlink, exists;
@@ -40,7 +45,7 @@ string[] expandModelArguments(string[] args) {
     auto imported = importModelCatalog(cast(string)data.idup);
     string[] result = [kind, imported.model.name];
     result ~= options;
-    if (kind == "entity" || kind == "schema") {
+    if (kind == "entity" || kind == "schema" || (kind == "persistence" && database == "sqlite")) {
         import uim.developer.modeling.emf : toEmfMetadata;
         foreach (field; toEmfMetadata(imported.model, imported.key).fields)
             result ~= ["--field", field.name ~ ":" ~ field.typeName];
@@ -73,6 +78,11 @@ unittest {
         ["repository","Material","--project","sample","--key","code"]);
     assert(expandModelArguments(["schema","--model",path,"--project","sample","--database","postgres"]) ==
         ["schema","Material","--project","sample","--database","postgres","--field","code:UUID","--field","quantity:long","--key","code"]);
+    assert(expandModelArguments(["persistence","--model",path,"--project","sample","--database","sqlite","--unique","quantity"]) ==
+        ["persistence","Material","--project","sample","--database","sqlite","--unique","quantity","--field","code:UUID","--field","quantity:long","--key","code"]);
+    assert(expandModelArguments(["persistence","--model",path,"--project","sample","--database","memory"]) ==
+        ["persistence","Material","--project","sample","--database","memory","--key","code"]);
+    assertThrown(expandModelArguments(["persistence","--model",path,"--database","sqlite","--database","memory"]));
     assertThrown(expandModelArguments(["entity","--model",path,"--field","id:UUID"]));
     assertThrown(expandModelArguments(["repository","--model",path,"--key","id"]));
     assertThrown(expandModelArguments(["entity","--model",path,"--project","--dry-run"]));

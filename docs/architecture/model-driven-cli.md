@@ -1,3 +1,7 @@
 # Model-driven CLI (Batch 42.7b)
 
 Use `uim generate entity --model metadata/entity_material.json --project sample` or the repository, usecase, schema and persistence generators with the same model. Schema requires `--database sqlite|postgres`; persistence currently requires `--database memory`. The model supplies entity name, exact field types and identity; explicit field/key overrides are rejected. The model path must be a regular non-symlink file; reads are bounded to 1 MiB. Existing generator validation and write rules are reused. Repository and use-case generation do not independently verify every existing source field against the model; compile and review generated projects. Model mode is selected only when `--model` immediately follows the generator name. Existing command syntax remains supported.
+
+## SQLite persistence (42.7d)
+
+Model mode forwards exact fields and identity to the existing SQLite renderer when `--database sqlite` is selected. Generate the matching SQLite schema and repository first, with identical `--unique` options if used. Memory adapters still receive only the identity. The integration test exercises generated SQLite CRUD and reopening the database. PostgreSQL persistence is not enabled by this change.
