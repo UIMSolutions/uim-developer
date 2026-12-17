@@ -400,8 +400,13 @@ jobs:
           "$cli" generate schema Material --project sample-postgres --database postgres --field id:UUID --field description:string --field quantity:long --field active:bool --field validFrom:Date --field updatedAt:SysTime --unique description
           export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=uim PGDATABASE=uim_test PGPASSWORD=ci-only-password
           { echo BEGIN\;; cat schema/postgres_entity_material.sql; echo ROLLBACK\;; } | psql -v ON_ERROR_STOP=1
+          "$cli" generate entity Stock --project sample-postgres --field id:UUID --field name:string --field quantity:ulong --field active:bool
           "$cli" generate metadata Stock --project sample-postgres --field id:UUID --field name:string --field quantity:ulong --field active:bool
+          stock=source/project_sample_postgres/domain/entities/entity_stock.d
+          cp "$stock" "$work/original-stock.d"
+          rm "$stock"
           "$cli" generate entity --model metadata/entity_stock.json --project sample-postgres
+          cmp "$stock" "$work/original-stock.d"
           "$cli" generate repository --model metadata/entity_stock.json --project sample-postgres
           "$cli" generate schema --model metadata/entity_stock.json --project sample-postgres --database postgres
           "$cli" generate persistence --model metadata/entity_stock.json --project sample-postgres --database postgres
