@@ -47,6 +47,11 @@ package extern(C) {
     int sqlite3_column_bytes(sqlite3_stmt*, int);
     int sqlite3_changes(sqlite3*);
     int sqlite3_column_int(sqlite3_stmt*, int);
+    int sqlite3_bind_int64(sqlite3_stmt*, int, long);
+    int sqlite3_bind_double(sqlite3_stmt*, int, double);
+    long sqlite3_column_int64(sqlite3_stmt*, int);
+    double sqlite3_column_double(sqlite3_stmt*, int);
+    int sqlite3_column_type(sqlite3_stmt*, int);
 }
 package enum OK = 0, ROW = 100, DONE = 101;
 private enum OPEN_READWRITE = 2, OPEN_CREATE = 4, OPEN_FULLMUTEX = 0x10000;
@@ -127,6 +132,126 @@ unittest {
     }
     assertThrown(c.exec("SELECT value FROM sample"));
     assertThrown(c.prepare(""));
+}
+END").replace("@MODULE@", ns));
+    plan.files ~= PlannedFile(root ~ "infrastructure/persistence/sqlitecodec.d", (q"END
+module @MODULE@.infrastructure.persistence.sqlitecodec;
+
+import @MODULE@.infrastructure.persistence.sqlitecore;
+import std.exception : enforce;
+import std.math : isFinite;
+import std.uuid : UUID;
+import std.datetime : Date;
+import std.utf : validate;
+
+private enum integerStorage = 1, realStorage = 2, textStorage = 3;
+
+/// Bind native storage types rather than relying on SQLite text coercion.
+/// Unsupported types deliberately fail compilation.
+package void bindValue(T)(Connection c, sqlite3_stmt* stmt, int index, T value) {
+    static if (is(T == string)) {
+        validate(value);
+        c.bind(stmt, index, value);
+    } else static if (is(T == UUID)) {
+        c.bind(stmt, index, value.toString());
+    } else static if (is(T == Date)) {
+        c.bind(stmt, index, value.toISOExtString());
+    } else static if (is(T == bool) || is(T == int) || is(T == uint) || is(T == long)) {
+        c.check(sqlite3_bind_int64(stmt, index, cast(long)value));
+    } else static if (is(T == float) || is(T == double)) {
+        enforce(isFinite(value), "Nonfinite SQLite real");
+        c.check(sqlite3_bind_double(stmt, index, cast(double)value));
+    } else static assert(false, "Unsupported SQLite codec");
+}
+
+package T readValue(T)(sqlite3_stmt* stmt, int index) {
+    auto storage = sqlite3_column_type(stmt, index);
+    static if (is(T == string) || is(T == UUID) || is(T == Date)) {
+        enforce(storage == textStorage, "Expected SQLite TEXT");
+        auto text = column(stmt, index);
+        validate(text);
+        static if (is(T == string)) return text;
+        else static if (is(T == UUID)) {
+            auto result = UUID(text);
+            enforce(result.toString() == text, "Noncanonical UUID");
+            return result;
+        } else {
+            auto result = Date.fromISOExtString(text);
+            enforce(result.toISOExtString() == text, "Noncanonical date");
+            return result;
+        }
+    } else static if (is(T == bool) || is(T == int) || is(T == uint) || is(T == long)) {
+        enforce(storage == integerStorage, "Expected SQLite INTEGER");
+        auto value = sqlite3_column_int64(stmt, index);
+        static if (is(T == bool)) enforce(value == 0 || value == 1, "Invalid boolean");
+        else enforce(value >= T.min && value <= T.max, "Integer outside D type range");
+        return cast(T)value;
+    } else static if (is(T == float) || is(T == double)) {
+        enforce(storage == realStorage, "Expected SQLite REAL");
+        auto value = sqlite3_column_double(stmt, index);
+        enforce(isFinite(value), "Nonfinite SQLite real");
+        auto result = cast(T)value;
+        enforce(isFinite(result) && cast(double)result == value, "Lossy real conversion");
+        return result;
+    } else static assert(false, "Unsupported SQLite codec");
+}
+
+unittest {
+    import std.file : tempDir, mkdir, rmdirRecurse;
+    import std.path : buildPath;
+    import std.uuid : randomUUID;
+    import std.exception : assertThrown;
+    auto dir = buildPath(tempDir(), "uim-codec-" ~ randomUUID().toString());
+    mkdir(dir);
+    scope(exit) rmdirRecurse(dir);
+    auto c = new Connection(buildPath(dir, "test.sqlite3"));
+    scope(exit) c.close();
+    c.exec("CREATE TABLE sample (s TEXT, b INTEGER, i INTEGER, u INTEGER, l INTEGER, f REAL, d REAL, id TEXT, day TEXT) STRICT");
+    auto id = randomUUID();
+    auto day = Date(2024, 2, 29);
+    {
+        auto stmt = c.prepare("INSERT INTO sample VALUES (?,?,?,?,?,?,?,?,?)");
+        scope(exit) sqlite3_finalize(stmt);
+        bindValue(c, stmt, 1, "O'Brien — ä");
+        bindValue(c, stmt, 2, true);
+        bindValue(c, stmt, 3, int.min);
+        bindValue(c, stmt, 4, uint.max);
+        bindValue(c, stmt, 5, long.min);
+        bindValue(c, stmt, 6, 0.125f);
+        bindValue(c, stmt, 7, 0.1);
+        bindValue(c, stmt, 8, id);
+        bindValue(c, stmt, 9, day);
+        assert(sqlite3_step(stmt) == DONE);
+    }
+    {
+        auto stmt = c.prepare("SELECT * FROM sample");
+        scope(exit) sqlite3_finalize(stmt);
+        assert(sqlite3_step(stmt) == ROW);
+        assert(readValue!string(stmt, 0) == "O'Brien — ä");
+        assert(readValue!bool(stmt, 1));
+        assert(readValue!int(stmt, 2) == int.min);
+        assert(readValue!uint(stmt, 3) == uint.max);
+        assert(readValue!long(stmt, 4) == long.min);
+        assert(readValue!float(stmt, 5) == 0.125f);
+        assert(readValue!double(stmt, 6) == 0.1);
+        assert(readValue!UUID(stmt, 7) == id);
+        assert(readValue!Date(stmt, 8) == day);
+        assertThrown(readValue!int(stmt, 3));
+        assertThrown(readValue!bool(stmt, 2));
+        assertThrown(readValue!string(stmt, 1));
+        assertThrown(readValue!float(stmt, 6));
+    }
+    {
+        auto stmt = c.prepare("SELECT NULL");
+        scope(exit) sqlite3_finalize(stmt);
+        assert(sqlite3_step(stmt) == ROW);
+        assertThrown(readValue!string(stmt, 0));
+    }
+    {
+        auto stmt = c.prepare("SELECT ?");
+        scope(exit) sqlite3_finalize(stmt);
+        assertThrown(bindValue(c, stmt, 1, double.nan));
+    }
 }
 END").replace("@MODULE@", ns));
     plan.files ~= PlannedFile(root ~ "infrastructure/persistence/sqlite.d", (q"END
