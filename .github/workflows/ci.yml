@@ -411,16 +411,21 @@ jobs:
           "$cli" generate schema --model metadata/entity_stock.json --project sample-postgres --database postgres
           "$cli" generate persistence --model metadata/entity_stock.json --project sample-postgres --database postgres
           psql -v ON_ERROR_STOP=1 -f schema/postgres_entity_stock.sql
+          cp "$GITHUB_WORKSPACE/scripts/repository_contract.d" source/repository_contract.d
           cat > source/project_sample_postgres/infrastructure/persistence/postgres_generated_test.d <<'DTEST'
           module project_sample_postgres.infrastructure.persistence.postgres_generated_test;
           unittest {
               import std.process : environment;
               if (environment.get("UIM_TEST_POSTGRES_CORE", "") == "1") {
                   import project_sample_postgres.infrastructure.persistence.postgres_stock;
+                  import repository_contract : verifyRepository;
                   import project_sample_postgres.domain.entities.entity_stock;
                   import std.uuid : randomUUID;
                   auto repo = new PostgresStockRepository;
                   auto item = Stock(randomUUID(), "O'Brien", ulong.max, true);
+                  auto changed = item;
+                  changed.quantity = 0;
+                  verifyRepository(repo, item.id, item, changed);
                   Stock found;
                   assert(!repo.find(item.id, found));
                   assert(!repo.update(item));

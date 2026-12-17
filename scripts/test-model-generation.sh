@@ -2,6 +2,7 @@
 set -euo pipefail
 cli="$(realpath "${1:?CLI path required}")"
 compiler="${2:?Compiler required}"
+contract="$(realpath "$(dirname "$0")/repository_contract.d")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -62,11 +63,14 @@ rc=0
 "$cli" generate entity --model "$model" --project model-sample || rc=$?
 test "$rc" -eq 1
 cmp "$entity" "$work/original.d"
+cp "$contract" source/repository_contract.d
 cat > source/project_model_sample/infrastructure/persistence/model_sqlite_test.d <<'DTEST'
 module project_model_sample.infrastructure.persistence.model_sqlite_test;
 unittest {
     import project_model_sample.infrastructure.persistence.sqlitecore;
     import project_model_sample.infrastructure.persistence.sqlite_warehouse;
+    import project_model_sample.infrastructure.persistence.memory_warehouse;
+    import repository_contract : verifyRepository;
     import project_model_sample.domain.entities.entity_warehouse;
     import std.file : tempDir, mkdir, rmdirRecurse, readText;
     import std.path : buildPath;
@@ -79,6 +83,8 @@ unittest {
     c.exec(readText("schema/sqlite_entity_warehouse.sql"));
     c.close();
     auto repo = new SQLiteWarehouseRepository(path);
+    verifyRepository(new MemoryWarehouseRepository, "A", Warehouse("A", 3), Warehouse("A", 4));
+    verifyRepository(repo, "A", Warehouse("A", 3), Warehouse("A", 4));
     Warehouse item = Warehouse("A", 3);
     Warehouse found;
     assert(repo.create(item));
