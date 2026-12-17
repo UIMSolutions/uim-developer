@@ -27,11 +27,12 @@ CommandResult generateCode(string[] args) {
     import uim.developer.codegen.metadata : generateMetadata, metadataUsage;
     if (args.length && args[0] == "metadata") return generateMetadata(args[1 .. $]);
     enum usage = "Usage: uim generate entity <Name> --project <project-slug> --field <name:type> [--field <name:type> ...] [--dry-run]\n";
+    if (args.length >= 2 && args[0] == "json") return generateJson(args[1 .. $]);
     if (args.length >= 2 && args[0] == "persistence") return generatePersistence(args[1 .. $]);
     if (args.length >= 2 && args[0] == "schema") return generateSchema(args[1 .. $]);
     if (args.length >= 2 && args[0] == "usecase") return generateUseCase(args[1 .. $]);
     if (args.length >= 2 && args[0] == "repository") return generateRepository(args[1 .. $]);
-    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence|json> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
     EntityModel model;
     model.name = args[1];
     string project;
@@ -288,4 +289,41 @@ unittest {
     auto result = generateCode(["persistence","Material","--project","sample","--database","memory","--dry-run"]);
     assert(result.exitCode == 0 && result.output.canFind("MemoryMaterialRepository"));
     assert(generateCode(["persistence","Material","--project","sample","--database","sqlite","--dry-run"]).exitCode == 2);
+}
+
+private CommandResult generateJson(string[] args) {
+    import uim.developer.codegen.jsoncodec : renderJsonCodec;
+    import uim.developer.scaffolding.plan : PlannedFile;
+    import std.file : readText;
+    enum usage = "Usage: uim generate json <Name> --project <slug> --field name:type ... [--dry-run]\n";
+    EntityModel model;
+    model.name = args[0];
+    string project;
+    bool dryRun;
+    PlannedFile file;
+    try {
+        for (size_t i = 1; i < args.length; ++i) {
+            if (args[i] == "--dry-run" && !dryRun) dryRun = true;
+            else if (args[i] == "--project" && !project.length && i+1 < args.length) project = args[++i];
+            else if (args[i] == "--field" && i+1 < args.length) {
+                auto parts = args[++i].split(":");
+                enforce(parts.length == 2, "Expected field name:type");
+                model.fields ~= FieldModel(parts[0], parseDataType(parts[1]));
+            } else throw new Exception("Unknown, duplicate or incomplete option");
+        }
+        file = renderJsonCodec(project, model);
+    } catch (Exception e) {
+        return CommandResult(2, "", e.msg ~ "\n" ~ usage);
+    }
+    if (dryRun) return CommandResult(0, file.path ~ "\n\n" ~ file.content, "");
+    try {
+        enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"), "Expected generated project");
+        auto entity = renderEntity(project, model);
+        enforce(exists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
+            && readText(entity.path) == entity.content, "Entity differs from canonical model");
+        writeEntity(file);
+        return CommandResult(0, "Created " ~ file.path ~ "\n", "");
+    } catch (Exception e) {
+        return CommandResult(1, "", e.msg ~ "\n");
+    }
 }

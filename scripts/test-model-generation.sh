@@ -98,5 +98,34 @@ unittest {
     assert(!repo.remove("A"));
 }
 DTEST
+"$cli" generate entity Payload --project model-sample --field code:string --field amount:ulong --field balance:long --field enabled:bool --field ratio:double --field count:uint --field signedCount:int --field precision:float --field uid:UUID --field day:Date
+"$cli" generate metadata Payload --project model-sample --field code:string --field amount:ulong --field balance:long --field enabled:bool --field ratio:double --field count:uint --field signedCount:int --field precision:float --field uid:UUID --field day:Date --key code
+"$cli" generate entity --model metadata/entity_payload.json --project model-sample
+"$cli" generate json --model metadata/entity_payload.json --project model-sample --dry-run
+test ! -e source/project_model_sample/presentation/http/json_payload.d
+"$cli" generate json --model metadata/entity_payload.json --project model-sample
+cat > source/project_model_sample/presentation/http/json_payload_test.d <<'DTEST'
+module project_model_sample.presentation.http.json_payload_test;
+unittest {
+    import project_model_sample.domain.entities.entity_payload;
+    import project_model_sample.presentation.http.json_payload;
+    import std.json : parseJSON, JSONValue;
+    import std.uuid : randomUUID;
+    import std.datetime : Date;
+    import std.exception : assertThrown;
+    auto item = Payload("O'Brien — ä", ulong.max, long.min, true, 0.1, uint.max, int.min, 0.125f, randomUUID(), Date(2024,2,29));
+    auto wire = encodePayload(item);
+    assert(wire["amount"].str == "18446744073709551615");
+    assert(decodePayload(parseJSON(wire.toString())) == item);
+    wire["amount"] = JSONValue("18446744073709551616");
+    assertThrown(decodePayload(wire));
+    wire = encodePayload(item);
+    wire["enabled"] = JSONValue(1);
+    assertThrown(decodePayload(wire));
+    wire = encodePayload(item);
+    wire["extra"] = JSONValue("unexpected");
+    assertThrown(decodePayload(wire));
+}
+DTEST
 dub build --compiler="$compiler"
 dub test --compiler="$compiler"
