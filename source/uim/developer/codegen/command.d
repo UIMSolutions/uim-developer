@@ -13,6 +13,15 @@ import std.string : split;
 import std.file : exists, isFile, isSymlink;
 
 CommandResult generateCode(string[] args) {
+    // Model mode is explicit and exclusive: no caller-supplied field/key overrides.
+    if (args.length >= 2 && args[1] == "--model") {
+        import uim.developer.codegen.model : expandModelArguments, modelUsage;
+        try {
+            args = expandModelArguments(args);
+        } catch (Exception e) {
+            return CommandResult(2, "", e.msg ~ "\n" ~ modelUsage);
+        }
+    }
     import uim.developer.codegen.metadata : generateMetadata, metadataUsage;
     if (args.length && args[0] == "metadata") return generateMetadata(args[1 .. $]);
     enum usage = "Usage: uim generate entity <Name> --project <project-slug> --field <name:type> [--field <name:type> ...] [--dry-run]\n";
@@ -20,7 +29,7 @@ CommandResult generateCode(string[] args) {
     if (args.length >= 2 && args[0] == "schema") return generateSchema(args[1 .. $]);
     if (args.length >= 2 && args[0] == "usecase") return generateUseCase(args[1 .. $]);
     if (args.length >= 2 && args[0] == "repository") return generateRepository(args[1 .. $]);
-    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
     EntityModel model;
     model.name = args[1];
     string project;
