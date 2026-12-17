@@ -15,10 +15,12 @@ string[] expandModelArguments(string[] args) {
         "Unsupported model-driven generator");
     // Parse option boundaries rather than scanning option values as flags.
     string[] options;
-    string database;
+    string database, project;
+    bool dryRun;
     for (size_t i = 3; i < args.length; ++i) {
         auto option = args[i];
         if (option == "--dry-run") {
+            dryRun = true;
             options ~= option;
             continue;
         }
@@ -26,6 +28,10 @@ string[] expandModelArguments(string[] args) {
             (option == "--database" && (kind == "schema" || kind == "persistence")) ||
             (option == "--unique" && (kind == "schema" || kind == "persistence")), "Unsupported option in model mode: " ~ option);
         enforce(i + 1 < args.length && !args[i+1].startsWithOption(), "Missing option value");
+        if (option == "--project") {
+            enforce(!project.length, "Duplicate project option");
+            project = args[i+1];
+        }
         if (option == "--database") {
             enforce(!database.length, "Duplicate database option");
             database = args[i+1];
@@ -43,6 +49,21 @@ string[] expandModelArguments(string[] args) {
     auto data = file.rawRead(bytes);
     enforce(data.length <= limit, "Model catalog exceeds 1 MiB");
     auto imported = importModelCatalog(cast(string)data.idup);
+    // Validate the same generated source before any dependent model-mode write.
+    // Dry runs remain independent of the current project filesystem.
+    if (!dryRun && kind != "entity") {
+        import uim.developer.codegen.entity : renderEntity;
+        import uim.developer.codegen.repository : renderRepository;
+        import std.file : readText;
+        auto entity = renderEntity(project, imported.model);
+        enforce(exists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
+            && readText(entity.path) == entity.content, "Entity differs from canonical model");
+        if (kind == "usecase" || kind == "persistence") {
+            auto port = renderRepository(project, imported.model.name, imported.key);
+            enforce(exists(port.path) && isFile(port.path) && !isSymlink(port.path)
+                && readText(port.path) == port.content, "Repository differs from canonical model and identity");
+        }
+    }
     string[] result = [kind, imported.model.name];
     result ~= options;
     if (kind == "entity" || kind == "schema" || (kind == "persistence" && database == "sqlite")) {
@@ -74,14 +95,14 @@ unittest {
     write(path, renderMetadata("sample", model, "code").content);
     assert(expandModelArguments(["entity","--model",path,"--project","sample","--dry-run"]) ==
         ["entity","Material","--project","sample","--dry-run","--field","code:UUID","--field","quantity:long"]);
-    assert(expandModelArguments(["repository","--model",path,"--project","sample"]) ==
-        ["repository","Material","--project","sample","--key","code"]);
-    assert(expandModelArguments(["schema","--model",path,"--project","sample","--database","postgres"]) ==
-        ["schema","Material","--project","sample","--database","postgres","--field","code:UUID","--field","quantity:long","--key","code"]);
-    assert(expandModelArguments(["persistence","--model",path,"--project","sample","--database","sqlite","--unique","quantity"]) ==
-        ["persistence","Material","--project","sample","--database","sqlite","--unique","quantity","--field","code:UUID","--field","quantity:long","--key","code"]);
-    assert(expandModelArguments(["persistence","--model",path,"--project","sample","--database","memory"]) ==
-        ["persistence","Material","--project","sample","--database","memory","--key","code"]);
+    assert(expandModelArguments(["repository","--model",path,"--project","sample","--dry-run"]) ==
+        ["repository","Material","--project","sample","--dry-run","--key","code"]);
+    assert(expandModelArguments(["schema","--model",path,"--project","sample","--database","postgres","--dry-run"]) ==
+        ["schema","Material","--project","sample","--database","postgres","--dry-run","--field","code:UUID","--field","quantity:long","--key","code"]);
+    assert(expandModelArguments(["persistence","--model",path,"--project","sample","--database","sqlite","--unique","quantity","--dry-run"]) ==
+        ["persistence","Material","--project","sample","--database","sqlite","--unique","quantity","--dry-run","--field","code:UUID","--field","quantity:long","--key","code"]);
+    assert(expandModelArguments(["persistence","--model",path,"--project","sample","--database","memory","--dry-run"]) ==
+        ["persistence","Material","--project","sample","--database","memory","--dry-run","--key","code"]);
     assertThrown(expandModelArguments(["persistence","--model",path,"--database","sqlite","--database","memory"]));
     assertThrown(expandModelArguments(["entity","--model",path,"--field","id:UUID"]));
     assertThrown(expandModelArguments(["repository","--model",path,"--key","id"]));

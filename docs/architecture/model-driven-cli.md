@@ -5,3 +5,7 @@ Use `uim generate entity --model metadata/entity_material.json --project sample`
 ## SQLite persistence (42.7d)
 
 Model mode forwards exact fields and identity to the existing SQLite renderer when `--database sqlite` is selected. Generate the matching SQLite schema and repository first, with identical `--unique` options if used. Memory adapters still receive only the identity. The integration test exercises generated SQLite CRUD and reopening the database. PostgreSQL persistence is not enabled by this change.
+
+## Model consistency gate (42.7e)
+
+Before non-dry-run dependent model-mode generation, the existing entity must match canonical rendering byte-for-byte. Use case and persistence generation also require the canonical repository and key. Custom sources are intentionally rejected rather than overwritten or guessed. Dry runs and the legacy non-model CLI retain their previous behavior. Integration tests exercise rejection of modified entity and repository files.

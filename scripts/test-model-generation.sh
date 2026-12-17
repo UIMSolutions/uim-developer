@@ -17,9 +17,23 @@ cp "$entity" "$work/original.d"
 rm "$entity"
 "$cli" generate entity --model "$model" --project model-sample
 cmp "$entity" "$work/original.d"
+printf '\n// modified entity\n' >> "$entity"
+rc=0
+"$cli" generate repository --model "$model" --project model-sample || rc=$?
+test "$rc" -ne 0
+test ! -e source/project_model_sample/domain/repositories/repository_warehouse.d
+cp "$work/original.d" "$entity"
 for kind in repository usecase; do
     "$cli" generate "$kind" --model "$model" --project model-sample
 done
+port=source/project_model_sample/domain/repositories/repository_warehouse.d
+cp "$port" "$work/original-port.d"
+printf '\n// modified repository\n' >> "$port"
+rc=0
+"$cli" generate persistence --model "$model" --project model-sample --database memory || rc=$?
+test "$rc" -ne 0
+test ! -e source/project_model_sample/infrastructure/persistence/memory_warehouse.d
+cp "$work/original-port.d" "$port"
 "$cli" generate persistence --model "$model" --project model-sample --database memory
 "$cli" generate schema --model "$model" --project model-sample --database sqlite
 "$cli" generate persistence --model "$model" --project model-sample --database sqlite
