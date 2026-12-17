@@ -98,6 +98,7 @@ unittest {
     assert(!repo.remove("A"));
 }
 DTEST
+"$cli" generate entity Payload --project model-sample --field code:string --field amount:ulong --field balance:long --field enabled:bool --field ratio:double --field count:uint --field signedCount:int --field precision:float --field uid:UUID --field day:Date
 "$cli" generate metadata Payload --project model-sample --field code:string --field amount:ulong --field balance:long --field enabled:bool --field ratio:double --field count:uint --field signedCount:int --field precision:float --field uid:UUID --field day:Date --key code
 "$cli" generate entity --model metadata/entity_payload.json --project model-sample
 "$cli" generate json --model metadata/entity_payload.json --project model-sample --dry-run
