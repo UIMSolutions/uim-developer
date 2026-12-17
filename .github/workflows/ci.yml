@@ -341,7 +341,7 @@ jobs:
           "$cli" new webapp sample-postgres --database postgres
           cd sample-postgres
           dub build --compiler="$DC"
-          dub test --compiler="$DC"
+          PGHOST=127.0.0.1 PGPORT=5432 PGUSER=uim PGDATABASE=uim_test PGPASSWORD=ci-only-password UIM_TEST_POSTGRES_CORE=1 dub test --compiler="$DC"
           export UIM_DATABASE=postgres UIM_PORT=18083
           export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=uim PGDATABASE=uim_test PGPASSWORD=ci-only-password
           url=http://127.0.0.1:18083
