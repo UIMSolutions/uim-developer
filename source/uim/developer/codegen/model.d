@@ -4,14 +4,14 @@ import uim.developer.modeling.catalog : importModelCatalog;
 import std.exception : enforce;
 import std.algorithm : canFind;
 
-enum modelUsage = "Usage: uim generate <entity|repository|usecase|schema|persistence> --model <file> --project <slug> [--database backend] [--unique field ...] [--dry-run]\n";
+enum modelUsage = "Usage: uim generate <entity|repository|usecase|schema|persistence|json> --model <file> --project <slug> [--database backend] [--unique field ...] [--dry-run]\n";
 
 /// Expand an imported catalog into existing generator arguments, without
 /// introducing a second renderer or allowing fields and keys to be overridden.
 string[] expandModelArguments(string[] args) {
     enforce(args.length >= 3 && args[1] == "--model", "Expected model file");
     auto kind = args[0];
-    enforce(["entity", "repository", "usecase", "schema", "persistence"].canFind(kind),
+    enforce(["entity", "repository", "usecase", "schema", "persistence", "json"].canFind(kind),
         "Unsupported model-driven generator");
     // Parse option boundaries rather than scanning option values as flags.
     string[] options;
@@ -66,7 +66,7 @@ string[] expandModelArguments(string[] args) {
     }
     string[] result = [kind, imported.model.name];
     result ~= options;
-    if (kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
+    if (kind == "json" || kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
         import uim.developer.modeling.emf : toEmfMetadata;
         foreach (field; toEmfMetadata(imported.model, imported.key).fields)
             result ~= ["--field", field.name ~ ":" ~ field.typeName];
