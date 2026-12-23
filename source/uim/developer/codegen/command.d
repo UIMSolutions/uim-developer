@@ -292,7 +292,7 @@ unittest {
 }
 
 private CommandResult generateJson(string[] args) {
-    import uim.developer.codegen.jsoncodec : renderJsonCodec;
+    import uim.developer.codegen.jsoncodec : renderJsonCodec, renderJsonCore;
     import uim.developer.scaffolding.plan : PlannedFile;
     import std.file : readText;
     enum usage = "Usage: uim generate json <Name> --project <slug> --field name:type ... [--dry-run]\n";
@@ -315,12 +315,21 @@ private CommandResult generateJson(string[] args) {
     } catch (Exception e) {
         return CommandResult(2, "", e.msg ~ "\n" ~ usage);
     }
-    if (dryRun) return CommandResult(0, file.path ~ "\n\n" ~ file.content, "");
+    auto core = renderJsonCore(project);
+    if (dryRun) return CommandResult(0, core.path ~ " (create or reuse)\n\n" ~ core.content ~ "\n" ~ file.path ~ "\n\n" ~ file.content, "");
     try {
         enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"), "Expected generated project");
         auto entity = renderEntity(project, model);
         enforce(exists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
             && readText(entity.path) == entity.content, "Entity differs from canonical model");
+        import core.sys.posix.sys.stat : lstat, stat_t;
+        import std.string : toStringz;
+        stat_t info;
+        enforce(lstat(file.path.toStringz, &info) != 0, "Codec already exists");
+        if (lstat(core.path.toStringz, &info) == 0) {
+            enforce(!isSymlink(core.path) && isFile(core.path) && readText(core.path) == core.content,
+                "JSON runtime differs from canonical version");
+        } else writeEntity(core);
         writeEntity(file);
         return CommandResult(0, "Created " ~ file.path ~ "\n", "");
     } catch (Exception e) {
