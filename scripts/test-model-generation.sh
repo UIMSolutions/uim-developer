@@ -113,6 +113,12 @@ cmp "$payload_entity" "$work/original-payload.d"
 "$cli" generate json --model metadata/entity_payload.json --project model-sample --dry-run
 test ! -e source/project_model_sample/presentation/http/json_payload.d
 "$cli" generate json --model metadata/entity_payload.json --project model-sample
+core=source/project_model_sample/presentation/http/jsoncore.d
+test -f "$core"
+cp "$core" "$work/original-jsoncore.d"
+"$cli" generate json --model "$model" --project model-sample
+cmp "$core" "$work/original-jsoncore.d"
+test -f source/project_model_sample/presentation/http/json_warehouse.d
 cat > source/project_model_sample/presentation/http/json_payload_test.d <<'DTEST'
 module project_model_sample.presentation.http.json_payload_test;
 unittest {
