@@ -70,6 +70,8 @@ private enum namePattern = r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$";
 private enum versionPattern = r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$";
 
 /// Targeted structural checks against the Neko component contract v0.1.
+/// Schema owner: neko-platform, revision 83b01e618b9df34d4ba3cb1505403a0ccb92f151,
+/// docs/architecture/mosa/schemas/component.schema.json.
 /// Not a general JSON Schema engine or a MOSA compliance assessment.
 string[] inspectManifest(JSONValue root) {
     string[] errors;

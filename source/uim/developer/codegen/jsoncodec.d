@@ -25,12 +25,8 @@ module @NS@.presentation.http.json_@LEAF@;
 
 import @NS@.domain.entities.entity_@LEAF@ : @ENTITY@;
 import std.json : JSONValue, JSONType;
-import std.conv : to;
 import std.exception : enforce;
-import std.math : isFinite;
-import std.utf : validate;
-import std.uuid : UUID;
-import std.datetime : Date;
+import @NS@.presentation.http.jsoncore : encodeField, decodeField;
 
 JSONValue encode@ENTITY@(@ENTITY@ item) {
     JSONValue[string] fields;
@@ -45,7 +41,38 @@ JSONValue encode@ENTITY@(@ENTITY@ item) {
 @DECODE@    return item;
 }
 
-private JSONValue encodeField(T)(T input) {
+
+END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", model.name)
+    .replace("@ENCODE@", encode).replace("@DECODE@", decode).replace("@COUNT@", model.fields.length.to!string);
+    return PlannedFile("source/" ~ ns ~ "/presentation/http/json_" ~ leaf ~ ".d", code);
+}
+
+unittest {
+    import std.algorithm : canFind;
+    import std.exception : assertThrown;
+    auto model = EntityModel("Material", [FieldModel("id", DataType.uuid), FieldModel("quantity", DataType.long_)]);
+    auto file = renderJsonCodec("sample", model);
+    assert(file.path == "source/project_sample/presentation/http/json_material.d");
+    assert(file.content.canFind("encodeMaterial"));
+    assert(file.content.canFind("decodeField!(typeof(item.quantity))"));
+    assertThrown(renderJsonCodec("sample", EntityModel("Event", [FieldModel("time", DataType.dateTime)])));
+}
+
+/// Shared project-local transport runtime.
+PlannedFile renderJsonCore(string project) {
+    enforce(validProjectName(project), "Invalid project name");
+    auto ns = "project_" ~ project.replace("-", "_");
+    auto code = (q"CORE
+module @NS@.presentation.http.jsoncore;
+import std.json : JSONValue, JSONType;
+import std.conv : to;
+import std.exception : enforce;
+import std.math : isFinite;
+import std.utf : validate;
+import std.uuid : UUID;
+import std.datetime : Date;
+
+JSONValue encodeField(T)(T input) {
     static if (is(T == string)) {
         validate(input);
         return JSONValue(input);
@@ -62,7 +89,7 @@ private JSONValue encodeField(T)(T input) {
     else static assert(false, "Unsupported JSON field type");
 }
 
-private T decodeField(T)(JSONValue input) {
+T decodeField(T)(JSONValue input) {
     static if (is(T == string) || is(T == long) || is(T == ulong) || is(T == UUID) || is(T == Date)) {
         enforce(input.type == JSONType.string, "Expected JSON string");
         auto text = input.str;
@@ -104,18 +131,6 @@ private T decodeField(T)(JSONValue input) {
         return result;
     } else static assert(false, "Unsupported JSON field type");
 }
-END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", model.name)
-    .replace("@ENCODE@", encode).replace("@DECODE@", decode).replace("@COUNT@", model.fields.length.to!string);
-    return PlannedFile("source/" ~ ns ~ "/presentation/http/json_" ~ leaf ~ ".d", code);
-}
-
-unittest {
-    import std.algorithm : canFind;
-    import std.exception : assertThrown;
-    auto model = EntityModel("Material", [FieldModel("id", DataType.uuid), FieldModel("quantity", DataType.long_)]);
-    auto file = renderJsonCodec("sample", model);
-    assert(file.path == "source/project_sample/presentation/http/json_material.d");
-    assert(file.content.canFind("encodeMaterial"));
-    assert(file.content.canFind("decodeField!(typeof(item.quantity))"));
-    assertThrown(renderJsonCodec("sample", EntityModel("Event", [FieldModel("time", DataType.dateTime)])));
+CORE").replace("@NS@", ns);
+    return PlannedFile("source/" ~ ns ~ "/presentation/http/jsoncore.d", code);
 }

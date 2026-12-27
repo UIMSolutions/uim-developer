@@ -75,3 +75,12 @@ After generating an entity and repository, run `uim generate usecase Material --
 `uim generate persistence Material --project neko-material --database memory` generates an instance-local in-memory adapter for the canonical generated repository. Use the same `--key` as the repository. No SQL or runtime registration; see docs/architecture/persistence-generator.md.
 
 SQLite persistence generation: see [SQLite repository generator](docs/architecture/sqlite-repository-generator.md). Requires matching entity, repository, schema and SQLite runtime modules; schema application is explicit.
+
+
+## MOSA component manifest inspection (preliminary)
+
+```sh
+./bin/uim mosa inspect component.json
+```
+
+Offline structural inspection of the [Neko MOSA 0.1 component schema](https://github.com/UIMSolutions/neko-platform/blob/83b01e618b9df34d4ba3cb1505403a0ccb92f151/docs/architecture/mosa/schemas/component.schema.json). Exit 0: preliminary checks passed; 1: structural violations; 2: invalid arguments, unreadable file or invalid JSON. It does not evaluate arbitrary JSON Schema, inspect evidence, authorize deployment or certify compliance. Neko Platform owns the authoritative schema; no runtime infrastructure or new package dependency is introduced.
