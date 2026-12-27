@@ -2,6 +2,7 @@ module uim.developer.cli.commands;
 import uim.developer.cli.registry : Command, CommandResult, CommandRegistry;
 import uim.developer.scaffolding.command : newProject;
 import uim.developer.codegen.command : generateCode;
+import uim.developer.mosa.command : mosaCommand;
 import uim.developer.versioning : developerVersion;
 
 CommandResult showVersion(string[] args) {
@@ -46,5 +47,6 @@ CommandRegistry defaultRegistry() {
     registry.register(Command("doctor", "Inspect local development tools", &doctor));
     registry.register(Command("new", "Generate a local D project", &newProject));
     registry.register(Command("generate", "Generate domain code in an existing project", &generateCode));
+    registry.register(Command("mosa", "Inspect MOSA component manifests", &mosaCommand));
     return registry;
 }
