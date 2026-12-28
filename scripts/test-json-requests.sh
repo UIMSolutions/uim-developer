@@ -114,6 +114,18 @@ model=metadata/entity_stock.json
 "$cli" generate repository --model "$model" --project request-sample
 "$cli" generate usecase --model "$model" --project request-sample
 read_adapter="$http/read_stock.d"
+# Endpoint generator must require the exact existing read projection.
+endpoint_core="$http/httpreadendpoint.d"
+endpoint="$http/readendpoint_stock.d"
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity --dry-run > "$work/endpoint-preview"
+grep -Fq 'registerStockReadEndpoint' "$work/endpoint-preview"
+test ! -e "$endpoint_core"
+test ! -e "$endpoint"
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity || rc=$?
+test "$rc" -eq 1
+test ! -e "$endpoint_core"
+test ! -e "$endpoint"
 "$cli" generate read --model "$model" --project request-sample --expose code --expose quantity --dry-run > "$work/read-preview"
 grep -Fq 'encodeField(item.quantity)' "$work/read-preview"
 if grep -Fq 'encodeField(item.secret)' "$work/read-preview"; then exit 1; fi
@@ -155,14 +167,76 @@ cmp "$read_adapter" "$work/original-read"
 cmp "$http/jsoncore.d" "$work/original-core"
 if grep -Fq 'read_stock' "$http/routes.d"; then exit 1; fi
 
-# Compile other repository key variants without introducing key parsing.
+# A different allowlist, modified key module or symlink must not create either file.
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample || rc=$?
+test "$rc" -eq 2
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose secret || rc=$?
+test "$rc" -eq 1
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --key quantity || rc=$?
+test "$rc" -eq 2
+test ! -e "$endpoint_core"
+test ! -e "$endpoint"
+cp "$http/httpkey.d" "$work/original-key-runtime"
+printf '\n// custom runtime\n' >> "$http/httpkey.d"
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity || rc=$?
+test "$rc" -eq 1
+test ! -e "$endpoint_core"
+test ! -e "$endpoint"
+cp "$work/original-key-runtime" "$http/httpkey.d"
+ln -s "$work/absent-endpoint-core" "$endpoint_core"
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity || rc=$?
+test "$rc" -eq 1
+test -L "$endpoint_core"
+test ! -e "$work/absent-endpoint-core"
+test ! -e "$endpoint"
+rm "$endpoint_core"
+ln -s "$work/absent-endpoint" "$endpoint"
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity || rc=$?
+test "$rc" -eq 1
+test -L "$endpoint"
+test ! -e "$work/absent-endpoint"
+test ! -e "$endpoint_core"
+rm "$endpoint"
+cp "$http/routes.d" "$work/original-routes"
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity
+cp "$endpoint_core" "$work/original-endpoint-core"
+cp "$endpoint" "$work/original-endpoint"
+rc=0
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity || rc=$?
+test "$rc" -eq 1
+cmp "$endpoint" "$work/original-endpoint"
+cmp "$endpoint_core" "$work/original-endpoint-core"
+cmp "$read_adapter" "$work/original-read"
+cmp "$http/routes.d" "$work/original-routes"
+cmp "$http/httpkey.d" "$work/original-key-runtime"
+
+# Compile other repository key variants with the same shared endpoint runtime.
 for spec in 'NumericStock long' 'UuidStock UUID'; do
     read -r name type <<< "$spec"
     "$cli" generate entity "$name" --project request-sample --field number:"$type"
     "$cli" generate repository "$name" --project request-sample --key number
     "$cli" generate usecase "$name" --project request-sample
     "$cli" generate read "$name" --project request-sample --field number:"$type" --key number --expose number
+    if test "$name" = NumericStock; then
+        printf '\n// custom endpoint runtime\n' >> "$endpoint_core"
+        rc=0
+        "$cli" generate read-endpoint "$name" --project request-sample --field number:"$type" --key number --expose number || rc=$?
+        test "$rc" -eq 1
+        test ! -e "$http/readendpoint_numericstock.d"
+        cp "$work/original-endpoint-core" "$endpoint_core"
+    fi
+    "$cli" generate read-endpoint "$name" --project request-sample --field number:"$type" --key number --expose number
+    cmp "$endpoint_core" "$work/original-endpoint-core"
 done
+test -f "$http/readendpoint_numericstock.d"
+test -f "$http/readendpoint_uuidstock.d"
+cmp "$http/routes.d" "$work/original-routes"
 # Keep the fixture route out of generated production templates.
 python3 - <<'PY'
 from pathlib import Path
@@ -175,7 +249,8 @@ s = s.replace(anchor, '    router.post("/validation-test", &validationTest);\n'
     '    router.get("/read-test/:mode", &readTest);\n'
     '    router.get("/key-test/:kind/:key", &keyTest);\n'
     '    router.get("/key-test/:kind", &keyTest);\n'
-    '    router.get("/key-read/:key", &readTest);\n' + anchor)
+    '    router.get("/key-read/:key", &readTest);\n'
+    '    installEndpointTests(router);\n' + anchor)
 s += '''
 private void validationTest(HTTPServerRequest req, HTTPServerResponse res) {
     import project_request_sample.presentation.http.jsonrequest;
@@ -313,6 +388,60 @@ private void keyTest(HTTPServerRequest req, HTTPServerResponse res) {
         case "uuid": render!UuidStockKey(); break;
         default: writeHttpProblem(res, HttpProblemKind.invalidFields); break;
     }
+}
+
+// Test only. The synthetic principal header is NOT production authentication.
+private void installEndpointTests(URLRouter router) {
+    import project_request_sample.presentation.http.readendpoint_stock;
+    import project_request_sample.domain.entities.entity_stock : Stock;
+    import project_request_sample.domain.repositories.repository_stock : StockRepository;
+    import project_request_sample.application.usecases.manage_stock : StockUseCases;
+    import std.exception : assertThrown;
+
+    final class ScopedRepository : StockRepository {
+        string principal, mode;
+        bool permitted;
+        uint lookups;
+        this(string principal, string mode) { this.principal = principal; this.mode = mode; }
+        Stock[] list() { assert(0, "Unexpected list"); }
+        bool create(Stock item) { assert(0, "Unexpected mutation"); }
+        bool update(Stock item) { assert(0, "Unexpected mutation"); }
+        bool remove(string key) { assert(0, "Unexpected mutation"); }
+        bool find(string key, out Stock item) {
+            assert(permitted && lookups == 0, "Lookup before permission");
+            ++lookups;
+            if (mode == "repo-fail") throw new Exception("private repo diagnostic");
+            if (mode == "missing") return false;
+            item = Stock(key, principal == "alice" ? 11 : 22, "private value");
+            if (mode == "wrong-key") item.code = "private wrong record";
+            return true;
+        }
+    }
+
+    StockReadResolver resolver = delegate bool(HTTPServerRequest req, out StockReadContext context) {
+        auto principal = req.headers.get("X-Test-Principal", "");
+        auto mode = req.headers.get("X-Test-Mode", "");
+        if (mode == "resolver-fail") throw new Exception("private resolver diagnostic");
+        if (principal != "alice" && principal != "bob") return false;
+        // A fresh test-only scoped repository and policy, never shared across requests.
+        auto repo = new ScopedRepository(principal, mode);
+        if (mode != "null-service") context.service = new StockUseCases(repo);
+        if (mode != "null-policy") context.authorize = (string key) {
+            if (mode == "policy-fail") throw new Exception("private policy diagnostic");
+            repo.permitted = key == "000123";
+            return repo.permitted;
+        };
+        return mode != "deny-resolve";
+    };
+
+    // Invalid registration must not add a route or allow missing dependencies.
+    assertThrown(registerStockReadEndpoint(null, "/endpoint-test/:id", resolver));
+    assertThrown(registerStockReadEndpoint(router, "/endpoint-test/:id", null));
+    foreach (path; ["/endpoint-test/*", "/endpoint-test/:other", "/:id",
+        "/endpoint-test/:tenant/:id", "/endpoint-test/../:id", "/endpoint-test/%41/:id"]) {
+        assertThrown(registerStockReadEndpoint(router, path, resolver));
+    }
+    registerStockReadEndpoint(router, "/endpoint-test/:id", resolver);
 }
 '''
 p.write_text(s)
@@ -497,4 +626,53 @@ python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"code":"000
 status=$(curl --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' "$url/key-read/a%20b")
 test "$status" = 400
 assert_problem 400 request.invalid_fields
+curl --max-time 5 -fsS "$url/health" >/dev/null
+
+endpoint_result() {
+    local principal="$1" mode="$2" key="$3" expected="$4" detail="$5"
+    local status
+    status=$(curl --path-as-is --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' \
+        -H "X-Test-Principal: $principal" -H "X-Test-Mode: $mode" "$url/endpoint-test/$key")
+    test "$status" = "$expected"
+    if test "$expected" = 200; then
+        python3 - "$work/response" "$work/headers" "$detail" <<'PY'
+import json, sys
+from pathlib import Path
+assert json.loads(Path(sys.argv[1]).read_text()) == {"code":"000123","quantity":sys.argv[3]}
+headers = Path(sys.argv[2]).read_text().lower().splitlines()
+assert any(h.startswith("content-type: application/json") for h in headers)
+assert "cache-control: no-store" in headers
+assert "x-content-type-options: nosniff" in headers
+PY
+    else
+        assert_problem "$expected" "$detail"
+    fi
+}
+# Same business key, distinct request-scoped test principals and repositories.
+endpoint_result alice '' 000123 200 11
+endpoint_result bob '' 000123 200 22
+endpoint_result alice '' 000123 200 11
+# No credential, invalid credential and resolver refusal all deny before lookup.
+endpoint_result '' '' 000123 403 application.forbidden
+endpoint_result outsider '' 000123 403 application.forbidden
+endpoint_result alice deny-resolve 000123 403 application.forbidden
+# Resolve before parsed-key validation; invalid keys never invoke the object policy.
+endpoint_result '' '' a%20b 403 application.forbidden
+endpoint_result alice policy-fail a%20b 400 request.invalid_fields
+endpoint_result alice '' A 403 application.forbidden
+endpoint_result alice missing 000123 404 application.not_found
+endpoint_result alice resolver-fail 000123 500 internal.error
+endpoint_result alice null-service 000123 500 internal.error
+endpoint_result alice null-policy 000123 500 internal.error
+endpoint_result alice policy-fail 000123 500 internal.error
+endpoint_result alice repo-fail 000123 500 internal.error
+endpoint_result alice wrong-key 000123 500 internal.error
+# Read registration does not register mutation or collection endpoints.
+for method in POST PUT PATCH DELETE; do
+    status=$(curl --max-time 10 -sS -o "$work/response" -w '%{http_code}' -X "$method" \
+        -H 'X-Test-Principal: alice' "$url/endpoint-test/000123")
+    case "$status" in 404|405) ;; *) echo "Unexpected status $status for $method" >&2; exit 1 ;; esac
+done
+status=$(curl --max-time 10 -sS -o "$work/response" -w '%{http_code}' "$url/endpoint-test")
+case "$status" in 404|405) ;; *) exit 1 ;; esac
 curl --max-time 5 -fsS "$url/health" >/dev/null

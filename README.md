@@ -100,3 +100,7 @@ After generating an entity, repository, use case, and the shared JSON core (via 
 ## Optional typed HTTP key codec
 
 New `--json-requests` projects include `httpkey.d`. Upgrade an earlier opted-in project with `uim generate key --project sample` (or preview with `--dry-run`). Parse already-decoded router parameters using `tryParseHttpKey!EntityKey(parameter, key)`; a false result leaves the output unchanged. String keys follow Foundation's resource-ID grammar, numeric keys use canonical decimal text, and UUIDs use canonical lowercase text. No automatic route registration, authorization or mutation. See [HTTP key codec](docs/architecture/http-key-codec.md).
+
+## Explicit read endpoint bindings
+
+After creating an opted-in project and its read adapter, run `uim generate read-endpoint --model metadata/entity_material.json --project sample --expose id --expose description` with the exact existing public projection. This creates a shared endpoint runtime and thin entity-specific registration function. The application must explicitly register a static route ending in `/:id` and supply a trusted per-request context resolver with a scoped use case and object authorization policy. No route is automatically registered. See [Read endpoint generator](docs/architecture/http-read-endpoint.md).
