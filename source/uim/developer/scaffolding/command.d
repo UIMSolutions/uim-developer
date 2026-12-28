@@ -25,7 +25,9 @@ CommandResult newProject(string[] args) {
     auto plan = planProject(args[0], args[1], database);
     if (jsonRequests) {
         import uim.developer.codegen.request : extendJsonRequests;
+        import uim.developer.codegen.problem : renderHttpProblem;
         extendJsonRequests(plan);
+        plan.files ~= renderHttpProblem(plan.name);
     }
     string report = "";
     foreach (file; plan.files) report ~= plan.name ~ "/" ~ file.path ~ "\n";
@@ -49,6 +51,8 @@ unittest {
     assert(newProject(["service", "sample", "--json-requests", "--dry-run"]).output.canFind("jsonrequest.d"));
     assert(newProject(["webapp", "sample", "--json-requests", "--dry-run"]).output.canFind("jsonrequest.d"));
     assert(newProject(["neko-app", "sample", "--json-requests", "--dry-run"]).output.canFind("jsonrequest.d"));
+    assert(newProject(["service", "sample", "--json-requests", "--dry-run"]).output.canFind("httpproblem.d"));
+    assert(!newProject(["service", "sample", "--dry-run"]).output.canFind("httpproblem.d"));
     assert(newProject(["library", "sample", "--json-requests"]).exitCode == 2);
     assert(newProject(["service", "sample", "--json-requests", "--json-requests"]).exitCode == 2);
 }
