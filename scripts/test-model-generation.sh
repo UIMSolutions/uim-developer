@@ -3,6 +3,7 @@ set -euo pipefail
 cli="$(realpath "${1:?CLI path required}")"
 compiler="${2:?Compiler required}"
 contract="$(realpath "$(dirname "$0")/repository_contract.d")"
+request_tests="$(realpath "$(dirname "$0")/test-json-requests.sh")"
 legacy_codec="$(realpath "$(dirname "$0")/fixtures/json_legacy.d")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -289,3 +290,6 @@ unittest {
 DTEST
 dub build --compiler="$compiler"
 dub test --compiler="$compiler"
+
+# Separate opt-in HTTP request validation integration on the same compiler.
+bash "$request_tests" "$cli" "$compiler"
