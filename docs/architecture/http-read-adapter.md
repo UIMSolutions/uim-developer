@@ -47,3 +47,5 @@ CI exercises dry runs, invalid projections, forbidden model overrides, modified 
 
 
 For typed route parameters, use the optional [HTTP key codec](http-key-codec.md) before invoking the read adapter. Its conservative single-segment text grammar is explicit; custom business key formats require a reviewed transport adapter. Mapping a failed parse to `HttpProblemKind.invalidFields` preserves the existing 400 contract without modifying the read adapter.
+
+For explicit registration with a trusted per-request context resolver, see the [Read endpoint generator](http-read-endpoint.md). It composes this adapter and the key codec without altering the existing generated file or its projection.

@@ -103,12 +103,43 @@ END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", model.name
     return PlannedFile("source/" ~ ns ~ "/presentation/http/read_" ~ leaf ~ ".d", code);
 }
 
-/// Use the same exclusive writer and canonical prerequisites as other
-/// generators. Reject custom runtimes, symlinks, and mismatched models.
-CommandResult generateReadAdapter(string[] args) {
-    enum usage = "Usage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\n";
+/// Shared input for the read adapter and its endpoint binding. The same
+/// renderer validates the identity and explicit public projection in both.
+package struct ReadAdapterSpec {
+    EntityModel model;
+    string project;
+    string key = "id";
+    string[] exposed;
+    bool dryRun;
+}
+
+package ReadAdapterSpec parseReadAdapterArguments(string[] args) {
     import std.string : split;
-    import uim.developer.codegen.writer : pathEntryExists, writeEntity;
+    enforce(args.length, "Expected entity name");
+    ReadAdapterSpec spec;
+    spec.model.name = args[0];
+    bool keySeen;
+    for (size_t i = 1; i < args.length; ++i) {
+        if (args[i] == "--dry-run" && !spec.dryRun) spec.dryRun = true;
+        else if (args[i] == "--project" && !spec.project.length && i+1 < args.length)
+            spec.project = args[++i];
+        else if (args[i] == "--key" && !keySeen && i+1 < args.length) {
+            keySeen = true;
+            spec.key = args[++i];
+        } else if (args[i] == "--expose" && i+1 < args.length)
+            spec.exposed ~= args[++i];
+        else if (args[i] == "--field" && i+1 < args.length) {
+            auto parts = args[++i].split(":");
+            enforce(parts.length == 2, "Expected field name:type");
+            spec.model.fields ~= FieldModel(parts[0], parseDataType(parts[1]));
+        } else throw new Exception("Unknown, duplicate or incomplete option");
+    }
+    return spec;
+}
+
+/// Preflight canonical prerequisites, including every parent path component.
+package void requireReadPrerequisites(ReadAdapterSpec spec) {
+    import uim.developer.codegen.writer : pathEntryExists;
     import uim.developer.codegen.entity : renderEntity;
     import uim.developer.codegen.repository : renderRepository;
     import uim.developer.codegen.usecase : renderUseCase;
@@ -116,45 +147,37 @@ CommandResult generateReadAdapter(string[] args) {
     import uim.developer.codegen.request : renderJsonRequest, requireJsonRequestProject;
     import uim.developer.codegen.problem : renderHttpProblem;
     import std.file : isSymlink, isFile, readText;
+    requireJsonRequestProject();
+    foreach (dependency; [renderEntity(spec.project, spec.model),
+        renderRepository(spec.project, spec.model.name, spec.key),
+        renderUseCase(spec.project, spec.model.name), renderJsonCore(spec.project),
+        renderJsonRequest(spec.project), renderHttpProblem(spec.project)]) {
+        enforce(pathEntryExists(dependency.path) && !isSymlink(dependency.path) && isFile(dependency.path)
+            && readText(dependency.path) == dependency.content,
+            "Missing or noncanonical prerequisite: " ~ dependency.path);
+    }
+}
+
+/// Use the same exclusive writer and canonical prerequisites as other
+/// generators. Reject custom runtimes, symlinks, and mismatched models.
+CommandResult generateReadAdapter(string[] args) {
+    enum usage = "Usage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\n";
+    import uim.developer.codegen.writer : pathEntryExists, writeEntity;
     if (!args.length) return CommandResult(2, "", usage);
-    EntityModel model;
-    model.name = args[0];
-    string project, key = "id";
-    string[] exposed;
-    bool dryRun, keySeen;
+    ReadAdapterSpec spec;
     PlannedFile file;
     try {
-        for (size_t i = 1; i < args.length; ++i) {
-            if (args[i] == "--dry-run" && !dryRun) dryRun = true;
-            else if (args[i] == "--project" && !project.length && i+1 < args.length)
-                project = args[++i];
-            else if (args[i] == "--key" && !keySeen && i+1 < args.length) {
-                keySeen = true;
-                key = args[++i];
-            } else if (args[i] == "--expose" && i+1 < args.length)
-                exposed ~= args[++i];
-            else if (args[i] == "--field" && i+1 < args.length) {
-                auto parts = args[++i].split(":");
-                enforce(parts.length == 2, "Expected field name:type");
-                model.fields ~= FieldModel(parts[0], parseDataType(parts[1]));
-            } else throw new Exception("Unknown, duplicate or incomplete option");
-        }
-        file = renderReadAdapter(project, model, key, exposed);
+        spec = parseReadAdapterArguments(args);
+        file = renderReadAdapter(spec.project, spec.model, spec.key, spec.exposed);
     } catch (Exception e) {
         return CommandResult(2, "", e.msg ~ "\n" ~ usage);
     }
-    if (dryRun)
+    if (spec.dryRun)
         return CommandResult(0, "Requires matching canonical entity, repository, use case, JSON core and HTTP problem runtime\n"
             ~ file.path ~ "\n\n" ~ file.content, "");
     try {
-        requireJsonRequestProject();
         enforce(!pathEntryExists(file.path), "Read adapter already exists: " ~ file.path);
-        foreach (dependency; [renderEntity(project, model), renderRepository(project, model.name, key),
-            renderUseCase(project, model.name), renderJsonCore(project), renderJsonRequest(project), renderHttpProblem(project)]) {
-            enforce(pathEntryExists(dependency.path) && !isSymlink(dependency.path) && isFile(dependency.path)
-                && readText(dependency.path) == dependency.content,
-                "Missing or noncanonical prerequisite: " ~ dependency.path);
-        }
+        requireReadPrerequisites(spec);
         writeEntity(file);
         return CommandResult(0, "Created " ~ file.path ~ "\n", "");
     } catch (Exception e) {
