@@ -18,6 +18,11 @@ jobs:
       - uses: dlang-community/setup-dlang@v2
         with:
           compiler: ${{ matrix.compiler }}
+      - name: Verify published UIM release graph
+        run: |
+          dub describe --compiler="$DC" > "$RUNNER_TEMP/developer-graph.json"
+          python3 scripts/check-release-graph.py < "$RUNNER_TEMP/developer-graph.json"
+          python3 -m unittest discover -s scripts -p 'test_release_graph.py'
       - name: Build and unit tests
         run: |
           dub build --compiler="$DC"
@@ -313,6 +318,11 @@ jobs:
       - uses: dlang-community/setup-dlang@v2
         with:
           compiler: ${{ matrix.compiler }}
+      - name: Verify published UIM release graph
+        run: |
+          dub describe --compiler="$DC" > "$RUNNER_TEMP/developer-graph.json"
+          python3 scripts/check-release-graph.py < "$RUNNER_TEMP/developer-graph.json"
+          python3 -m unittest discover -s scripts -p 'test_release_graph.py'
       - name: Build and unit tests
         run: |
           dub build --compiler="$DC"
