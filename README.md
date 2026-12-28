@@ -96,3 +96,7 @@ New `--json-requests` projects also include `httpproblem.d`. For an earlier opte
 ## Explicit single-record HTTP reads
 
 After generating an entity, repository, use case, and the shared JSON core (via `uim generate json`), opt in to the read adapter in a project with the HTTP problem runtime. For example, `uim generate read --model metadata/entity_material.json --project sample --expose id --expose description`. Only explicitly selected fields are serialized. A typed key and a non-null authorization policy are required; the caller must authenticate, scope the repository and wire the route itself. No list, mutation, or automatic route registration. See [Single-record HTTP read adapter](docs/architecture/http-read-adapter.md).
+
+## Optional typed HTTP key codec
+
+New `--json-requests` projects include `httpkey.d`. Upgrade an earlier opted-in project with `uim generate key --project sample` (or preview with `--dry-run`). Parse already-decoded router parameters using `tryParseHttpKey!EntityKey(parameter, key)`; a false result leaves the output unchanged. String keys follow Foundation's resource-ID grammar, numeric keys use canonical decimal text, and UUIDs use canonical lowercase text. No automatic route registration, authorization or mutation. See [HTTP key codec](docs/architecture/http-key-codec.md).
