@@ -92,3 +92,7 @@ Use `uim new service sample --json-requests` (also supported for webapp and neko
 ## Optional HTTP error mapping
 
 New `--json-requests` projects also include `httpproblem.d`. For an earlier opted-in project run `uim generate problem --project sample` after reviewing the canonical request runtime. The adapter maps transport validation and Foundation error categories to fixed Problem Details responses, without exposing internal error text or registering routes. See [HTTP error mapping](docs/architecture/http-problem-mapping.md).
+
+## Explicit single-record HTTP reads
+
+After generating an entity, repository, use case, and the shared JSON core (via `uim generate json`), opt in to the read adapter in a project with the HTTP problem runtime. For example, `uim generate read --model metadata/entity_material.json --project sample --expose id --expose description`. Only explicitly selected fields are serialized. A typed key and a non-null authorization policy are required; the caller must authenticate, scope the repository and wire the route itself. No list, mutation, or automatic route registration. See [Single-record HTTP read adapter](docs/architecture/http-read-adapter.md).

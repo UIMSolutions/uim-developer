@@ -80,6 +80,62 @@ test -f "$http/jsonrequest.d"
 test -f "$http/httpproblem.d"
 "$cli" generate entity Warehouse --project request-sample --field code:string --field quantity:long
 "$cli" generate json Warehouse --project request-sample --field code:string --field quantity:long
+# Single-record read adapter: explicit projection and model identity.
+"$cli" generate entity Stock --project request-sample --field code:string --field quantity:long --field secret:string
+"$cli" generate metadata Stock --project request-sample --field code:string --field quantity:long --field secret:string --key code
+model=metadata/entity_stock.json
+"$cli" generate repository --model "$model" --project request-sample
+"$cli" generate usecase --model "$model" --project request-sample
+read_adapter="$http/read_stock.d"
+"$cli" generate read --model "$model" --project request-sample --expose code --expose quantity --dry-run > "$work/read-preview"
+grep -Fq 'encodeField(item.quantity)' "$work/read-preview"
+if grep -Fq 'encodeField(item.secret)' "$work/read-preview"; then exit 1; fi
+test ! -e "$read_adapter"
+rc=0
+"$cli" generate read --model "$model" --project request-sample || rc=$?
+test "$rc" -eq 2
+rc=0
+"$cli" generate read --model "$model" --project request-sample --expose absent || rc=$?
+test "$rc" -eq 2
+rc=0
+"$cli" generate read --model "$model" --project request-sample --expose code --expose code || rc=$?
+test "$rc" -eq 2
+rc=0
+"$cli" generate read --model "$model" --project request-sample --expose code --key quantity || rc=$?
+test "$rc" -eq 2
+test ! -e "$read_adapter"
+# Canonical preflight: neither modified dependencies nor symlinks are accepted.
+cp "$http/jsoncore.d" "$work/original-core"
+printf '\n// custom runtime\n' >> "$http/jsoncore.d"
+rc=0
+"$cli" generate read --model "$model" --project request-sample --expose code || rc=$?
+test "$rc" -eq 1
+test ! -e "$read_adapter"
+cp "$work/original-core" "$http/jsoncore.d"
+ln -s "$work/missing-read" "$read_adapter"
+rc=0
+"$cli" generate read --model "$model" --project request-sample --expose code || rc=$?
+test "$rc" -eq 1
+test -L "$read_adapter"
+test ! -e "$work/missing-read"
+rm "$read_adapter"
+"$cli" generate read --model "$model" --project request-sample --expose code --expose quantity
+cp "$read_adapter" "$work/original-read"
+rc=0
+"$cli" generate read --model "$model" --project request-sample --expose secret || rc=$?
+test "$rc" -eq 1
+cmp "$read_adapter" "$work/original-read"
+cmp "$http/jsoncore.d" "$work/original-core"
+if grep -Fq 'read_stock' "$http/routes.d"; then exit 1; fi
+
+# Compile other repository key variants without introducing key parsing.
+for spec in 'NumericStock long' 'UuidStock UUID'; do
+    read -r name type <<< "$spec"
+    "$cli" generate entity "$name" --project request-sample --field number:"$type"
+    "$cli" generate repository "$name" --project request-sample --key number
+    "$cli" generate usecase "$name" --project request-sample
+    "$cli" generate read "$name" --project request-sample --field number:"$type" --key number --expose number
+done
 # Keep the fixture route out of generated production templates.
 python3 - <<'PY'
 from pathlib import Path
@@ -88,7 +144,8 @@ s = p.read_text()
 anchor = "    return router;"
 assert s.count(anchor) == 1
 s = s.replace(anchor, '    router.post("/validation-test", &validationTest);\n'
-    '    router.get("/problem-test/:kind", &applicationProblemTest);\n' + anchor)
+    '    router.get("/problem-test/:kind", &applicationProblemTest);\n'
+    '    router.get("/read-test/:mode", &readTest);\n' + anchor)
 s += '''
 private void validationTest(HTTPServerRequest req, HTTPServerResponse res) {
     import project_request_sample.presentation.http.jsonrequest;
@@ -126,6 +183,63 @@ private void applicationProblemTest(HTTPServerRequest req, HTTPServerResponse re
     }
     writeApplicationProblem(res, ErrorInfo(ErrorCode("private.customer.secret"),
         "private database exception and payload", category, Severity.critical));
+}
+
+// Test-only authenticated-policy seam; never generated into production routes.
+private void readTest(HTTPServerRequest req, HTTPServerResponse res) {
+    import project_request_sample.presentation.http.read_stock;
+    import project_request_sample.domain.entities.entity_stock : Stock;
+    import project_request_sample.domain.repositories.repository_stock : StockRepository;
+    import project_request_sample.application.usecases.manage_stock : StockUseCases;
+
+    final class ReadRepository : StockRepository {
+        string mode;
+        bool policyAllowed;
+        uint lookups;
+        this(string mode) { this.mode = mode; }
+        Stock[] list() { assert(0, "Unexpected list"); }
+        bool create(Stock item) { assert(0, "Unexpected mutation"); }
+        bool update(Stock item) { assert(0, "Unexpected mutation"); }
+        bool remove(string key) { assert(0, "Unexpected mutation"); }
+        bool find(string key, out Stock item) {
+            assert(policyAllowed && lookups == 0, "Lookup before permission or repeated lookup");
+            ++lookups;
+            if (mode == "repo-fail") throw new Exception("private repo diagnostic");
+            if (mode == "missing") return false;
+            item = Stock(key, long.max, "private value");
+            if (mode == "wrong-key") item.code = "private wrong record";
+            if (mode == "invalid-utf8") {
+                // A public value must be valid UTF-8. Keep the key unchanged
+                // for this case by constructing the requested key in the route.
+                assert(key == "\\xff");
+            }
+            if (mode == "oversized") assert(key.length > 1_048_576);
+            return true;
+        }
+    }
+
+    auto mode = req.params.get("mode", "");
+    auto repo = new ReadRepository(mode);
+    auto service = new StockUseCases(repo);
+    string key = "A";
+    if (mode == "invalid-utf8") key = "\\xff";
+    if (mode == "oversized") {
+        auto chars = new char[1_048_577];
+        chars[] = 'A';
+        key = chars.idup;
+    }
+    StockReadPolicy policy = (string requested) {
+        assert(requested == key);
+        if (mode == "policy-fail") throw new Exception("private policy diagnostic");
+        repo.policyAllowed = mode != "denied";
+        return repo.policyAllowed;
+    };
+    if (mode == "null-policy") policy = null;
+    if (mode == "null-service") service = null;
+    writeStockRead(res, service, key, policy);
+    if (mode == "denied" || mode == "null-policy" || mode == "null-service" || mode == "policy-fail")
+        assert(repo.lookups == 0);
+    else assert(repo.lookups == 1);
 }
 '''
 p.write_text(s)
@@ -230,3 +344,36 @@ app_problem unavailable 503 application.unavailable
 app_problem internal 500 internal.error
 app_problem unspecified 500 internal.error
 app_problem unassigned 500 internal.error
+
+read_result() {
+    local mode="$1" expected="$2" code="$3"
+    local status
+    status=$(curl --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' \
+        "$url/read-test/$mode")
+    test "$status" = "$expected"
+    if test "$expected" = 200; then
+        python3 - "$work/response" "$work/headers" <<'PY'
+import json, sys
+from pathlib import Path
+assert json.loads(Path(sys.argv[1]).read_text()) == {"code":"A","quantity":"9223372036854775807"}
+headers = Path(sys.argv[2]).read_text().lower().splitlines()
+assert any(h.startswith("content-type: application/json") for h in headers)
+assert "cache-control: no-store" in headers
+assert "x-content-type-options: nosniff" in headers
+PY
+    else
+        assert_problem "$expected" "$code"
+    fi
+}
+read_result ok 200 ''
+read_result denied 403 application.forbidden
+read_result missing 404 application.not_found
+read_result policy-fail 500 internal.error
+read_result repo-fail 500 internal.error
+read_result null-policy 500 internal.error
+read_result null-service 500 internal.error
+read_result wrong-key 500 internal.error
+read_result invalid-utf8 500 internal.error
+read_result oversized 500 internal.error
+# Detect any test-only repository assertion or failed response that killed the server.
+curl --max-time 5 -fsS "$url/health" >/dev/null

@@ -4,14 +4,14 @@ import uim.developer.modeling.catalog : importModelCatalog;
 import std.exception : enforce;
 import std.algorithm : canFind;
 
-enum modelUsage = "Usage: uim generate <entity|repository|usecase|schema|persistence|json> --model <file> --project <slug> [--database backend] [--unique field ...] [--dry-run]\n";
+enum modelUsage = "Usage: uim generate <entity|repository|usecase|schema|persistence|json|read> --model <file> --project <slug> [--database backend] [--unique field ...] [--expose field ...] [--dry-run]\n";
 
 /// Expand an imported catalog into existing generator arguments, without
 /// introducing a second renderer or allowing fields and keys to be overridden.
 string[] expandModelArguments(string[] args) {
     enforce(args.length >= 3 && args[1] == "--model", "Expected model file");
     auto kind = args[0];
-    enforce(["entity", "repository", "usecase", "schema", "persistence", "json"].canFind(kind),
+    enforce(["entity", "repository", "usecase", "schema", "persistence", "json", "read"].canFind(kind),
         "Unsupported model-driven generator");
     // Parse option boundaries rather than scanning option values as flags.
     string[] options;
@@ -26,7 +26,8 @@ string[] expandModelArguments(string[] args) {
         }
         enforce(option == "--project" ||
             (option == "--database" && (kind == "schema" || kind == "persistence")) ||
-            (option == "--unique" && (kind == "schema" || kind == "persistence")), "Unsupported option in model mode: " ~ option);
+            (option == "--unique" && (kind == "schema" || kind == "persistence")) ||
+            (option == "--expose" && kind == "read"), "Unsupported option in model mode: " ~ option);
         enforce(i + 1 < args.length && !args[i+1].startsWithOption(), "Missing option value");
         if (option == "--project") {
             enforce(!project.length, "Duplicate project option");
@@ -52,7 +53,7 @@ string[] expandModelArguments(string[] args) {
     // Validate the same generated source before any dependent model-mode write.
     // JSON performs its own path preflight before reading the canonical entity.
     // Other dry runs remain independent of the current project filesystem.
-    if (!dryRun && kind != "entity" && kind != "json") {
+    if (!dryRun && kind != "entity" && kind != "json" && kind != "read") {
         import uim.developer.codegen.entity : renderEntity;
         import uim.developer.codegen.repository : renderRepository;
         import std.file : readText;
@@ -67,12 +68,12 @@ string[] expandModelArguments(string[] args) {
     }
     string[] result = [kind, imported.model.name];
     result ~= options;
-    if (kind == "json" || kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
+    if (kind == "read" || kind == "json" || kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
         import uim.developer.modeling.emf : toEmfMetadata;
         foreach (field; toEmfMetadata(imported.model, imported.key).fields)
             result ~= ["--field", field.name ~ ":" ~ field.typeName];
     }
-    if (kind == "repository" || kind == "schema" || kind == "persistence")
+    if (kind == "read" || kind == "repository" || kind == "schema" || kind == "persistence")
         result ~= ["--key", imported.key];
     return result;
 }
@@ -104,6 +105,10 @@ unittest {
         ["persistence","Material","--project","sample","--database","sqlite","--unique","quantity","--dry-run","--field","code:UUID","--field","quantity:long","--key","code"]);
     assert(expandModelArguments(["persistence","--model",path,"--project","sample","--database","memory","--dry-run"]) ==
         ["persistence","Material","--project","sample","--database","memory","--dry-run","--key","code"]);
+    assert(expandModelArguments(["read","--model",path,"--project","sample","--expose","quantity","--dry-run"]) ==
+        ["read","Material","--project","sample","--expose","quantity","--dry-run","--field","code:UUID","--field","quantity:long","--key","code"]);
+    assertThrown(expandModelArguments(["read","--model",path,"--key","quantity"]));
+    assertThrown(expandModelArguments(["json","--model",path,"--expose","quantity"]));
     assertThrown(expandModelArguments(["persistence","--model",path,"--database","sqlite","--database","memory"]));
     assertThrown(expandModelArguments(["entity","--model",path,"--field","id:UUID"]));
     assertThrown(expandModelArguments(["repository","--model",path,"--key","id"]));
