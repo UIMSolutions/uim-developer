@@ -50,8 +50,9 @@ string[] expandModelArguments(string[] args) {
     enforce(data.length <= limit, "Model catalog exceeds 1 MiB");
     auto imported = importModelCatalog(cast(string)data.idup);
     // Validate the same generated source before any dependent model-mode write.
-    // Dry runs remain independent of the current project filesystem.
-    if (!dryRun && kind != "entity") {
+    // JSON performs its own path preflight before reading the canonical entity.
+    // Other dry runs remain independent of the current project filesystem.
+    if (!dryRun && kind != "entity" && kind != "json") {
         import uim.developer.codegen.entity : renderEntity;
         import uim.developer.codegen.repository : renderRepository;
         import std.file : readText;
