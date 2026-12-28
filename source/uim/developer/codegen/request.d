@@ -191,12 +191,23 @@ void extendJsonRequests(ref ProjectPlan plan) {
     plan.files ~= renderJsonRequest(plan.name);
 }
 
+/// Shared preflight for opt-in request presentation modules.
+package void requireJsonRequestProject() {
+    import uim.developer.codegen.writer : pathEntryExists;
+    import std.file : isSymlink, isFile, readText;
+    import std.string : splitLines, strip;
+    enforce(pathEntryExists("dub.sdl") && !isSymlink("dub.sdl") && isFile("dub.sdl"),
+        "Expected generated project");
+    bool hasDependency;
+    foreach (line; readText("dub.sdl").splitLines)
+        if (line.strip == jsonRequestDependency) hasDependency = true;
+    enforce(hasDependency, "Add this exact dependency to dub.sdl first: " ~ jsonRequestDependency);
+}
+
 /// Add the module to an existing project after the user explicitly adds its dependency.
 CommandResult generateRequestValidation(string[] args) {
     enum usage = "Usage: uim generate request --project <slug> [--dry-run]\n";
     import uim.developer.codegen.writer : pathEntryExists, writeEntity;
-    import std.file : isSymlink, isFile, readText;
-    import std.string : splitLines, strip;
     string project;
     bool dryRun;
     for (size_t i; i < args.length; ++i) {
@@ -210,13 +221,8 @@ CommandResult generateRequestValidation(string[] args) {
     if (dryRun)
         return CommandResult(0, "Required in dub.sdl: " ~ jsonRequestDependency ~ "\n" ~ file.path ~ "\n\n" ~ file.content, "");
     try {
-        enforce(pathEntryExists("dub.sdl") && !isSymlink("dub.sdl") && isFile("dub.sdl"),
-            "Expected generated project");
+        requireJsonRequestProject();
         enforce(!pathEntryExists(file.path), "JSON request module already exists: " ~ file.path);
-        bool hasDependency;
-        foreach (line; readText("dub.sdl").splitLines)
-            if (line.strip == jsonRequestDependency) hasDependency = true;
-        enforce(hasDependency, "Add this exact dependency to dub.sdl first: " ~ jsonRequestDependency);
         writeEntity(file);
         return CommandResult(0, "Created " ~ file.path ~ "\n", "");
     } catch (Exception e) {

@@ -88,3 +88,7 @@ Offline structural inspection of the [Neko MOSA 0.1 component schema](https://gi
 ## Optional JSON request validation
 
 Use `uim new service sample --json-requests` (also supported for webapp and neko-app), or explicitly add `dependency "uim-foundation:json" version="0.3.0"` to an existing generated project's `dub.sdl` and run `uim generate request --project sample`. The optional, shared HTTP module bounds body size and JSON depth, requires JSON objects and UTF-8, and composes with generated field codecs. Default projects acquire no new dependency. No automatic route registration; strict duplicate-key handling and error mapping remain separate. See [HTTP request validation](docs/architecture/http-request-validation.md).
+
+## Optional HTTP error mapping
+
+New `--json-requests` projects also include `httpproblem.d`. For an earlier opted-in project run `uim generate problem --project sample` after reviewing the canonical request runtime. The adapter maps transport validation and Foundation error categories to fixed Problem Details responses, without exposing internal error text or registering routes. See [HTTP error mapping](docs/architecture/http-problem-mapping.md).
