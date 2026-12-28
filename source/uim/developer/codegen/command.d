@@ -15,6 +15,10 @@ import std.string : split;
 import std.file : exists, isFile, isSymlink;
 
 CommandResult generateCode(string[] args) {
+    if (args.length && args[0] == "request") {
+        import uim.developer.codegen.request : generateRequestValidation;
+        return generateRequestValidation(args[1 .. $]);
+    }
     // Model mode is explicit and exclusive: no caller-supplied field/key overrides.
     if (args.length >= 2 && args[1] == "--model") {
         import uim.developer.codegen.model : expandModelArguments, modelUsage;

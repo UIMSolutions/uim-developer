@@ -84,3 +84,7 @@ SQLite persistence generation: see [SQLite repository generator](docs/architectu
 ```
 
 Offline structural inspection of the [Neko MOSA 0.1 component schema](https://github.com/UIMSolutions/neko-platform/blob/83b01e618b9df34d4ba3cb1505403a0ccb92f151/docs/architecture/mosa/schemas/component.schema.json). Exit 0: preliminary checks passed; 1: structural violations; 2: invalid arguments, unreadable file or invalid JSON. It does not evaluate arbitrary JSON Schema, inspect evidence, authorize deployment or certify compliance. Neko Platform owns the authoritative schema; no runtime infrastructure or new package dependency is introduced.
+
+## Optional JSON request validation
+
+Use `uim new service sample --json-requests` (also supported for webapp and neko-app), or explicitly add `dependency "uim-foundation:json" version="0.3.0"` to an existing generated project's `dub.sdl` and run `uim generate request --project sample`. The optional, shared HTTP module bounds body size and JSON depth, requires JSON objects and UTF-8, and composes with generated field codecs. Default projects acquire no new dependency. No automatic route registration; strict duplicate-key handling and error mapping remain separate. See [HTTP request validation](docs/architecture/http-request-validation.md).
