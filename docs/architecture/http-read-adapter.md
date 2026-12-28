@@ -44,3 +44,6 @@ Responses use `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. T
 The adapter preserves the typed single key currently supported by the generated repository (string, UUID, signed or unsigned integer); composite identities require a future explicit repository contract. It does not expose a list endpoint, parse an HTTP request body, or register routes. Mutation generation remains blocked pending the strict parser contract tracked in [Foundation #96](https://github.com/UIMSolutions/uim-foundation/issues/96) and [Developer #47](https://github.com/UIMSolutions/uim-developer/issues/47).
 
 CI exercises dry runs, invalid projections, forbidden model overrides, modified runtime and dangling target rejection, no overwrite/no automatic registration, compilation for numeric and UUID keys, and real loopback HTTP success/error cases using a test-only scoped policy/repository seam. Both DMD and LDC run these tests without removing existing regressions.
+
+
+For typed route parameters, use the optional [HTTP key codec](http-key-codec.md) before invoking the read adapter. Its conservative single-segment text grammar is explicit; custom business key formats require a reviewed transport adapter. Mapping a failed parse to `HttpProblemKind.invalidFields` preserves the existing 400 contract without modifying the read adapter.

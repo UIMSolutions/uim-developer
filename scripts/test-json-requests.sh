@@ -19,6 +19,15 @@ cd "$work"
     test ! -e "$target"
     problem=source/project_migration/presentation/http/httpproblem.d
     test ! -e "$problem"
+    key_module=source/project_migration/presentation/http/httpkey.d
+    test ! -e "$key_module"
+    "$cli" generate key --project migration --dry-run > "$work/key-preview"
+    grep -Fq 'tryParseHttpKey' "$work/key-preview"
+    test ! -e "$key_module"
+    rc=0
+    "$cli" generate key --project migration || rc=$?
+    test "$rc" -eq 1
+    test ! -e "$key_module"
     "$cli" generate problem --project migration --dry-run > "$work/problem-preview"
     test ! -e "$problem"
     rc=0
@@ -69,6 +78,22 @@ cd "$work"
     cmp "$problem" "$work/original-problem"
     cmp "$target" "$work/original-request"
     cmp dub.sdl "$work/opted-in-manifest"
+    ln -s "$work/missing-key" "$key_module"
+    rc=0
+    "$cli" generate key --project migration || rc=$?
+    test "$rc" -eq 1
+    test -L "$key_module"
+    test ! -e "$work/missing-key"
+    rm "$key_module"
+    "$cli" generate key --project migration
+    cp "$key_module" "$work/original-key"
+    rc=0
+    "$cli" generate key --project migration || rc=$?
+    test "$rc" -eq 1
+    cmp "$key_module" "$work/original-key"
+    cmp "$problem" "$work/original-problem"
+    cmp "$target" "$work/original-request"
+    cmp dub.sdl "$work/opted-in-manifest"
 )
 "$cli" new service request-sample --json-requests --dry-run
 test ! -e request-sample
@@ -78,6 +103,8 @@ grep -Fxq 'dependency "uim-foundation:json" version="0.3.0"' dub.sdl
 http=source/project_request_sample/presentation/http
 test -f "$http/jsonrequest.d"
 test -f "$http/httpproblem.d"
+test -f "$http/httpkey.d"
+if grep -Fq "httpkey" "$http/routes.d"; then exit 1; fi
 "$cli" generate entity Warehouse --project request-sample --field code:string --field quantity:long
 "$cli" generate json Warehouse --project request-sample --field code:string --field quantity:long
 # Single-record read adapter: explicit projection and model identity.
@@ -145,7 +172,10 @@ anchor = "    return router;"
 assert s.count(anchor) == 1
 s = s.replace(anchor, '    router.post("/validation-test", &validationTest);\n'
     '    router.get("/problem-test/:kind", &applicationProblemTest);\n'
-    '    router.get("/read-test/:mode", &readTest);\n' + anchor)
+    '    router.get("/read-test/:mode", &readTest);\n'
+    '    router.get("/key-test/:kind/:key", &keyTest);\n'
+    '    router.get("/key-test/:kind", &keyTest);\n'
+    '    router.get("/key-read/:key", &readTest);\n' + anchor)
 s += '''
 private void validationTest(HTTPServerRequest req, HTTPServerResponse res) {
     import project_request_sample.presentation.http.jsonrequest;
@@ -219,9 +249,18 @@ private void readTest(HTTPServerRequest req, HTTPServerResponse res) {
     }
 
     auto mode = req.params.get("mode", "");
+    string key = "A";
+    if (!mode.length) {
+        // Only the test-only /key-read/:key route omits mode.
+        import project_request_sample.presentation.http.httpkey : tryParseHttpKey;
+        import project_request_sample.presentation.http.httpproblem : writeHttpProblem, HttpProblemKind;
+        if (!tryParseHttpKey(req.params.get("key", ""), key)) {
+            writeHttpProblem(res, HttpProblemKind.invalidFields);
+            return;
+        }
+    }
     auto repo = new ReadRepository(mode);
     auto service = new StockUseCases(repo);
-    string key = "A";
     if (mode == "invalid-utf8") key = "\\xff";
     if (mode == "oversized") {
         auto chars = new char[1_048_577];
@@ -240,6 +279,40 @@ private void readTest(HTTPServerRequest req, HTTPServerResponse res) {
     if (mode == "denied" || mode == "null-policy" || mode == "null-service" || mode == "policy-fail")
         assert(repo.lookups == 0);
     else assert(repo.lookups == 1);
+}
+
+// Test only: exercise the exact decoded parameter supplied by URLRouter.
+private void keyTest(HTTPServerRequest req, HTTPServerResponse res) {
+    import project_request_sample.presentation.http.httpkey : tryParseHttpKey;
+    import project_request_sample.presentation.http.httpproblem : writeHttpProblem, HttpProblemKind;
+    import project_request_sample.domain.repositories.repository_stock : StockKey;
+    import project_request_sample.domain.repositories.repository_numericstock : NumericStockKey;
+    import project_request_sample.domain.repositories.repository_uuidstock : UuidStockKey;
+    import std.conv : to;
+    import std.uuid : UUID;
+    import std.json : JSONValue;
+    auto segment = req.params.get("key", "");
+    void render(T)() {
+        T key;
+        if (!tryParseHttpKey(segment, key)) {
+            assert(key == T.init);
+            writeHttpProblem(res, HttpProblemKind.invalidFields);
+            return;
+        }
+        static if (is(T == UUID)) auto canonical = key.toString();
+        else auto canonical = key.to!string;
+        // A test echo, not a production route.
+        res.writeBody(JSONValue(["key": canonical]).toString(), "application/json");
+    }
+    switch (req.params.get("kind", "")) {
+        case "text": render!StockKey(); break;
+        case "int": render!int(); break;
+        case "uint": render!uint(); break;
+        case "long": render!NumericStockKey(); break;
+        case "ulong": render!ulong(); break;
+        case "uuid": render!UuidStockKey(); break;
+        default: writeHttpProblem(res, HttpProblemKind.invalidFields); break;
+    }
 }
 '''
 p.write_text(s)
@@ -376,4 +449,52 @@ read_result wrong-key 500 internal.error
 read_result invalid-utf8 500 internal.error
 read_result oversized 500 internal.error
 # Detect any test-only repository assertion or failed response that killed the server.
+curl --max-time 5 -fsS "$url/health" >/dev/null
+
+key_result() {
+    local route="$1" expected="$2" canonical="$3"
+    local status
+    status=$(curl --path-as-is --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' \
+        "$url/key-test/$route")
+    test "$status" = "$expected"
+    if test "$expected" = 200; then
+        python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"key":sys.argv[2]}' "$work/response" "$canonical"
+    else
+        assert_problem "$expected" request.invalid_fields
+    fi
+}
+key_result text/000123 200 000123
+key_result text/Ab.C_d-9 200 Ab.C_d-9
+key_result text/%41 200 A
+key_result text 400 ''
+key_result text/a%20b 400 ''
+key_result text/A%25B 400 ''
+key_result int/2147483647 200 2147483647
+key_result int/-2147483648 200 -2147483648
+key_result int/2147483648 400 ''
+key_result uint/4294967295 200 4294967295
+key_result uint/-1 400 ''
+key_result long/9223372036854775807 200 9223372036854775807
+key_result long/-9223372036854775808 200 -9223372036854775808
+key_result long/9223372036854775808 400 ''
+key_result long/01 400 ''
+key_result long/-0 400 ''
+key_result long/%2B1 400 ''
+key_result ulong/18446744073709551615 200 18446744073709551615
+key_result ulong/18446744073709551616 400 ''
+key_result uuid/abcdef12-3456-7890-abcd-ef1234567890 200 abcdef12-3456-7890-abcd-ef1234567890
+key_result uuid/ABCDEF12-3456-7890-ABCD-EF1234567890 400 ''
+# URI normalization may reject a separator before the handler, or the codec
+# rejects the decoded separator. Neither case may lead to a successful read.
+for key in 'a%2Fb' 'a%252Fb' 'a%5Cb'; do
+    status=$(curl --path-as-is --max-time 10 -sS -o "$work/response" -w '%{http_code}' "$url/key-read/$key")
+    case "$status" in 400|404) ;; *) echo "Unexpected status $status for encoded separator" >&2; exit 1 ;; esac
+done
+# Composition with the read adapter: typed key is used for policy and repository.
+status=$(curl --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' "$url/key-read/000123")
+test "$status" = 200
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"code":"000123","quantity":"9223372036854775807"}' "$work/response"
+status=$(curl --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' "$url/key-read/a%20b")
+test "$status" = 400
+assert_problem 400 request.invalid_fields
 curl --max-time 5 -fsS "$url/health" >/dev/null

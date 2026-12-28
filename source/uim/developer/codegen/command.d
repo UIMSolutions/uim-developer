@@ -23,6 +23,10 @@ CommandResult generateCode(string[] args) {
         import uim.developer.codegen.problem : generateHttpProblem;
         return generateHttpProblem(args[1 .. $]);
     }
+    if (args.length && args[0] == "key") {
+        import uim.developer.codegen.key : generateHttpKey;
+        return generateHttpKey(args[1 .. $]);
+    }
     // Model mode is explicit and exclusive: no caller-supplied field/key overrides.
     if (args.length >= 2 && args[1] == "--model") {
         import uim.developer.codegen.model : expandModelArguments, modelUsage;
@@ -44,7 +48,7 @@ CommandResult generateCode(string[] args) {
     if (args.length >= 2 && args[0] == "schema") return generateSchema(args[1 .. $]);
     if (args.length >= 2 && args[0] == "usecase") return generateUseCase(args[1 .. $]);
     if (args.length >= 2 && args[0] == "repository") return generateRepository(args[1 .. $]);
-    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence|json|read> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence|json|read> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate key --project <slug> [--dry-run]\nUsage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
     EntityModel model;
     model.name = args[1];
     string project;
