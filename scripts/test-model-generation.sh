@@ -3,9 +3,13 @@ set -euo pipefail
 cli="$(realpath "${1:?CLI path required}")"
 compiler="${2:?Compiler required}"
 contract="$(realpath "$(dirname "$0")/repository_contract.d")"
+legacy_codec="$(realpath "$(dirname "$0")/fixtures/json_legacy.d")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
+"$cli" generate json Legacy --project model-sample --field code:string --field quantity:long --dry-run > "$work/preview.txt"
+grep -Fq 'jsoncore.d (create or reuse; no project inspected)' "$work/preview.txt"
+test ! -e source
 "$cli" new neko-app model-sample --database sqlite
 cd model-sample
 "$cli" generate entity Warehouse --project model-sample --field code:string --field quantity:long
@@ -110,20 +114,140 @@ cmp "$payload_entity" "$work/original-payload.d"
 rm "$payload_entity"
 "$cli" generate entity --model metadata/entity_payload.json --project model-sample
 cmp "$payload_entity" "$work/original-payload.d"
-"$cli" generate json --model metadata/entity_payload.json --project model-sample --dry-run
-test ! -e source/project_model_sample/presentation/http/json_payload.d
-"$cli" generate json --model metadata/entity_payload.json --project model-sample
-core=source/project_model_sample/presentation/http/jsoncore.d
+http=source/project_model_sample/presentation/http
+core="$http/jsoncore.d"
+payload="$http/json_payload.d"
+warehouse="$http/json_warehouse.d"
+payload_model=metadata/entity_payload.json
+reject_json() {
+    local rc=0
+    "$cli" generate json "$@" || rc=$?
+    test "$rc" -eq 1
+}
+"$cli" generate json --model "$payload_model" --project model-sample --dry-run > "$work/preview.txt"
+grep -Fxq "$core (create)" "$work/preview.txt"
+test ! -e "$core"
+test ! -e "$payload"
+
+# An existing codec (including a dangling symlink) must not create the runtime.
+printf 'existing codec\n' > "$payload"
+cp "$payload" "$work/sentinel.d"
+reject_json --model "$payload_model" --project model-sample
+cmp "$payload" "$work/sentinel.d"
+test ! -e "$core"
+rm "$payload"
+ln -s "$work/missing-codec.d" "$payload"
+reject_json --model "$payload_model" --project model-sample
+test -L "$payload"
+test ! -e "$work/missing-codec.d"
+test ! -e "$core"
+rm "$payload"
+ln -s "$work/sentinel.d" "$payload"
+reject_json --model "$payload_model" --project model-sample
+test -L "$payload"
+grep -Fxq 'existing codec' "$work/sentinel.d"
+test ! -e "$core"
+rm "$payload"
+
+# Reject noncanonical, dangling and live runtime entries before codec creation.
+printf 'custom runtime\n' > "$core"
+cp "$core" "$work/custom-core.d"
+reject_json --model "$payload_model" --project model-sample --dry-run
+reject_json --model "$payload_model" --project model-sample
+cmp "$core" "$work/custom-core.d"
+test ! -e "$payload"
+rm "$core"
+ln -s "$work/missing-core.d" "$core"
+reject_json --model "$payload_model" --project model-sample
+test -L "$core"
+test ! -e "$work/missing-core.d"
+test ! -e "$payload"
+rm "$core"
+ln -s "$work/custom-core.d" "$core"
+reject_json --model "$payload_model" --project model-sample
+test -L "$core"
+grep -Fxq 'custom runtime' "$work/custom-core.d"
+test ! -e "$payload"
+rm "$core"
+mkdir "$core"
+reject_json --model "$payload_model" --project model-sample
+test -d "$core"
+test ! -e "$payload"
+rmdir "$core"
+
+# Refuse symlink parent directories, even if the source is canonical.
+entities=source/project_model_sample/domain/entities
+mv "$entities" "$work/entities"
+ln -s "$work/entities" "$entities"
+reject_json --model "$payload_model" --project model-sample
+test ! -e "$core"
+test ! -e "$payload"
+cmp "$work/entities/entity_payload.d" "$work/original-payload.d"
+rm "$entities"
+mv "$work/entities" "$entities"
+mv "$http" "$work/http"
+ln -s "$work/http" "$http"
+reject_json --model "$payload_model" --project model-sample
+test ! -e "$work/http/jsoncore.d"
+test ! -e "$work/http/json_payload.d"
+rm "$http"
+mv "$work/http" "$http"
+# Reject a symlink entity even when its target is the exact canonical source.
+rm "$payload_entity"
+ln -s "$work/original-payload.d" "$payload_entity"
+reject_json --model "$payload_model" --project model-sample
+test ! -e "$core"
+test ! -e "$payload"
+rm "$payload_entity"
+cp "$work/original-payload.d" "$payload_entity"
+printf '\n// changed entity\n' >> "$payload_entity"
+reject_json --model "$payload_model" --project model-sample
+test ! -e "$core"
+test ! -e "$payload"
+cp "$work/original-payload.d" "$payload_entity"
+
+"$cli" generate json --model "$payload_model" --project model-sample
 test -f "$core"
 cp "$core" "$work/original-jsoncore.d"
+cp "$payload" "$work/original-jsonpayload.d"
+reject_json --model "$payload_model" --project model-sample
+cmp "$core" "$work/original-jsoncore.d"
+cmp "$payload" "$work/original-jsonpayload.d"
+# A byte-identical runtime reached through a symlink must also be rejected.
+rm "$core"
+ln -s "$work/original-jsoncore.d" "$core"
+reject_json --model "$model" --project model-sample
+test -L "$core"
+test ! -e "$warehouse"
+rm "$core"
+cp "$work/original-jsoncore.d" "$core"
+"$cli" generate json --model "$model" --project model-sample --dry-run > "$work/preview.txt"
+grep -Fxq "$core (reuse)" "$work/preview.txt"
+test ! -e "$warehouse"
+cmp "$core" "$work/original-jsoncore.d"
 "$cli" generate json --model "$model" --project model-sample
 cmp "$core" "$work/original-jsoncore.d"
-test -f source/project_model_sample/presentation/http/json_warehouse.d
+test -f "$warehouse"
+test "$(find "$http" -name jsoncore.d | wc -l)" -eq 1
+for codec in "$payload" "$warehouse"; do
+    grep -Fq 'import project_model_sample.presentation.http.jsoncore : encodeField, decodeField;' "$codec"
+    if grep -Eq '^(private )?(JSONValue encodeField|T decodeField)' "$codec"; then
+        echo "Unexpected duplicated field helpers in $codec" >&2
+        exit 1
+    fi
+done
+# Compile the unchanged 0.3.6a implementation alongside the new codecs.
+"$cli" generate entity Legacy --project model-sample --field code:string --field quantity:long
+cp "$legacy_codec" "$http/json_legacy.d"
 cat > source/project_model_sample/presentation/http/json_payload_test.d <<'DTEST'
 module project_model_sample.presentation.http.json_payload_test;
 unittest {
     import project_model_sample.domain.entities.entity_payload;
     import project_model_sample.presentation.http.json_payload;
+    import project_model_sample.presentation.http.json_warehouse;
+    import project_model_sample.presentation.http.json_legacy;
+    import project_model_sample.domain.entities.entity_warehouse;
+    import project_model_sample.domain.entities.entity_legacy;
     import std.json : parseJSON, JSONValue;
     import std.uuid : randomUUID;
     import std.datetime : Date;
@@ -131,6 +255,7 @@ unittest {
     auto item = Payload("O'Brien — ä", ulong.max, long.min, true, 0.1, uint.max, int.min, 0.125f, randomUUID(), Date(2024,2,29));
     auto wire = encodePayload(item);
     assert(wire["amount"].str == "18446744073709551615");
+    assert(wire["balance"].str == "-9223372036854775808");
     assert(decodePayload(parseJSON(wire.toString())) == item);
     wire["amount"] = JSONValue("18446744073709551616");
     assertThrown(decodePayload(wire));
@@ -140,6 +265,26 @@ unittest {
     wire = encodePayload(item);
     wire["extra"] = JSONValue("unexpected");
     assertThrown(decodePayload(wire));
+    wire = encodePayload(item);
+    wire["balance"] = JSONValue("-0");
+    assertThrown(decodePayload(wire));
+    wire = encodePayload(item);
+    wire["count"] = JSONValue(-1);
+    assertThrown(decodePayload(wire));
+    wire = encodePayload(item);
+    wire["day"] = JSONValue("2023-02-29");
+    assertThrown(decodePayload(wire));
+    wire = encodePayload(item);
+    wire["uid"] = JSONValue("not-a-uuid");
+    assertThrown(decodePayload(wire));
+    auto stock = Warehouse("A", long.max);
+    auto stockWire = encodeWarehouse(stock);
+    assert(stockWire["quantity"].str == "9223372036854775807");
+    assert(decodeWarehouse(parseJSON(stockWire.toString())) == stock);
+    stockWire["quantity"] = JSONValue(1);
+    assertThrown(decodeWarehouse(stockWire));
+    auto legacy = Legacy("old", long.min);
+    assert(decodeLegacy(parseJSON(encodeLegacy(legacy).toString())) == legacy);
 }
 DTEST
 dub build --compiler="$compiler"

@@ -316,22 +316,28 @@ private CommandResult generateJson(string[] args) {
         return CommandResult(2, "", e.msg ~ "\n" ~ usage);
     }
     auto core = renderJsonCore(project);
-    if (dryRun) return CommandResult(0, core.path ~ " (create or reuse)\n\n" ~ core.content ~ "\n" ~ file.path ~ "\n\n" ~ file.content, "");
     try {
-        enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"), "Expected generated project");
+        import uim.developer.codegen.writer : pathEntryExists;
+        // Outside a project, retain a standalone preview without assuming reuse.
+        if (dryRun && !pathEntryExists("dub.sdl"))
+            return CommandResult(0, core.path ~ " (create or reuse; no project inspected)\n\n" ~ core.content ~ "\n" ~ file.path ~ " (create)\n\n" ~ file.content, "");
+        enforce(pathEntryExists("dub.sdl") && !isSymlink("dub.sdl") && isFile("dub.sdl"),
+            "Expected generated project");
         auto entity = renderEntity(project, model);
-        enforce(exists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
+        // Preflight every path before reading source or creating either output.
+        enforce(!pathEntryExists(file.path), "Codec already exists: " ~ file.path);
+        bool reuseCore = pathEntryExists(core.path);
+        enforce(pathEntryExists(entity.path) && !isSymlink(entity.path) && isFile(entity.path)
             && readText(entity.path) == entity.content, "Entity differs from canonical model");
-        import core.sys.posix.sys.stat : lstat, stat_t;
-        import std.string : toStringz;
-        stat_t info;
-        enforce(lstat(file.path.toStringz, &info) != 0, "Codec already exists");
-        if (lstat(core.path.toStringz, &info) == 0) {
+        if (reuseCore)
             enforce(!isSymlink(core.path) && isFile(core.path) && readText(core.path) == core.content,
                 "JSON runtime differs from canonical version");
-        } else writeEntity(core);
+        if (dryRun)
+            return CommandResult(0, core.path ~ (reuseCore ? " (reuse)\n\n" : " (create)\n\n")
+                ~ core.content ~ "\n" ~ file.path ~ " (create)\n\n" ~ file.content, "");
+        if (!reuseCore) writeEntity(core);
         writeEntity(file);
-        return CommandResult(0, "Created " ~ file.path ~ "\n", "");
+        return CommandResult(0, (reuseCore ? "Reused " : "Created ") ~ core.path ~ "\nCreated " ~ file.path ~ "\n", "");
     } catch (Exception e) {
         return CommandResult(1, "", e.msg ~ "\n");
     }
