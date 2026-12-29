@@ -1,8 +1,8 @@
 module uim.developer.modeling.emf;
-import uim.developer.modeling.entity : EntityModel, FieldModel, DataType, validate, parseDataType;
+import uim.developer.modeling.entity : EntityModel, FieldModel, DataType, validateIdentityFields, parseDataType;
 import uim.foundation.emf.metadata : EntityMetadata, EntityField, FieldKind;
 import uim.foundation.emf.exporting : exportEntity;
-import std.exception : enforce;
+import std.algorithm : canFind;
 
 /// Preserve the exact generator type vocabulary, not compiler-dependent reflection names.
 private EntityField describeField(FieldModel field, bool identity) {
@@ -26,19 +26,18 @@ private EntityField describeField(FieldModel field, bool identity) {
     return result;
 }
 
-/// Explicit single identity; no inference from the first field.
+/// Explicit identity; never infer or truncate a composite key.
 /// UUID is an untagged generator identifier, not Foundation Identifier!Tag.
 EntityMetadata toEmfMetadata(EntityModel model, string key = "id") {
-    validate(model);
+    return toEmfMetadata(model, [key]);
+}
+
+EntityMetadata toEmfMetadata(EntityModel model, string[] keys) {
+    validateIdentityFields(model, keys);
     EntityMetadata result;
     result.name = result.typeName = model.name;
-    bool found;
-    foreach (field; model.fields) {
-        bool identity = field.name == key;
-        found |= identity;
-        result.fields ~= describeField(field, identity);
-    }
-    enforce(found, "Identity field missing");
+    foreach (field; model.fields)
+        result.fields ~= describeField(field, keys.canFind(field.name));
     // Public Foundation export validates descriptor invariants.
     exportEntity(result);
     return result;

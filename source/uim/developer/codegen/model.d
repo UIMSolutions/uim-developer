@@ -50,6 +50,11 @@ string[] expandModelArguments(string[] args) {
     auto data = file.rawRead(bytes);
     enforce(data.length <= limit, "Model catalog exceeds 1 MiB");
     auto imported = importModelCatalog(cast(string)data.idup);
+    bool composite = imported.keys.length > 1;
+    if (composite)
+        enforce(["entity", "repository", "usecase", "json"].canFind(kind) ||
+            (kind == "persistence" && database == "memory"),
+            "Composite identity is not yet supported for SQL or HTTP read generators");
     // Validate the same generated source before any dependent model-mode write.
     // JSON, read and read-endpoint perform their own path preflight before reading the canonical entity.
     // Other dry runs remain independent of the current project filesystem.
@@ -57,12 +62,13 @@ string[] expandModelArguments(string[] args) {
         import uim.developer.codegen.entity : renderEntity;
         import uim.developer.codegen.repository : renderRepository;
         import std.file : readText;
+        import uim.developer.codegen.writer : pathEntryExists;
         auto entity = renderEntity(project, imported.model);
-        enforce(exists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
+        enforce(pathEntryExists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
             && readText(entity.path) == entity.content, "Entity differs from canonical model");
         if (kind == "usecase" || kind == "persistence") {
-            auto port = renderRepository(project, imported.model.name, imported.key);
-            enforce(exists(port.path) && isFile(port.path) && !isSymlink(port.path)
+            auto port = renderRepository(project, imported.model.name, imported.keys);
+            enforce(pathEntryExists(port.path) && isFile(port.path) && !isSymlink(port.path)
                 && readText(port.path) == port.content, "Repository differs from canonical model and identity");
         }
     }
@@ -70,11 +76,13 @@ string[] expandModelArguments(string[] args) {
     result ~= options;
     if (kind == "read-endpoint" || kind == "read" || kind == "json" || kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
         import uim.developer.modeling.emf : toEmfMetadata;
-        foreach (field; toEmfMetadata(imported.model, imported.key).fields)
+        foreach (field; toEmfMetadata(imported.model, imported.keys).fields)
             result ~= ["--field", field.name ~ ":" ~ field.typeName];
     }
-    if (kind == "read-endpoint" || kind == "read" || kind == "repository" || kind == "schema" || kind == "persistence")
-        result ~= ["--key", imported.key];
+    if (kind == "read-endpoint" || kind == "read" || kind == "repository" || kind == "schema" || kind == "persistence") {
+        import std.array : join;
+        result ~= composite ? ["--keys", imported.keys.join(",")] : ["--key", imported.key];
+    }
     return result;
 }
 

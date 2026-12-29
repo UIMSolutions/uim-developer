@@ -1,6 +1,6 @@
 module uim.developer.codegen.metadata;
 import uim.developer.cli.registry : CommandResult;
-import uim.developer.modeling.entity : EntityModel, FieldModel, parseDataType;
+import uim.developer.modeling.entity : EntityModel, FieldModel, parseDataType, parseCompositeKeyFields;
 import uim.developer.modeling.emf : toEmfMetadata;
 import uim.developer.scaffolding.plan : PlannedFile, validProjectName;
 import uim.developer.codegen.writer : writeEntity;
@@ -11,13 +11,17 @@ import uim.foundation.strings.lower : lower;
 import std.exception : enforce;
 import std.string : split;
 
-enum metadataUsage = "Usage: uim generate metadata <Name> --project <slug> --field name:type ... [--key field] [--dry-run]\n";
+enum metadataUsage = "Usage: uim generate metadata <Name> --project <slug> --field name:type ... [--key field | --keys field,field,...] [--dry-run]\n";
 
 /// Produce a deterministic, versioned Foundation model catalog containing one entity.
 PlannedFile renderMetadata(string project, EntityModel model, string key = "id") {
+    return renderMetadata(project, model, [key]);
+}
+
+PlannedFile renderMetadata(string project, EntityModel model, string[] keys) {
     enforce(validProjectName(project), "Invalid project name");
     auto registry = new ModelRegistry();
-    enforce(registry.register(toEmfMetadata(model, key)), "Duplicate entity");
+    enforce(registry.register(toEmfMetadata(model, keys)), "Duplicate entity");
     return PlannedFile("metadata/entity_" ~ lower(model.name) ~ ".json",
         serializeModelCatalog(registry) ~ "\n");
 }
@@ -26,7 +30,8 @@ CommandResult generateMetadata(string[] args) {
     if (!args.length) return CommandResult(2, "", metadataUsage);
     EntityModel model;
     model.name = args[0];
-    string project, key = "id";
+    string project;
+    string[] keys = ["id"];
     bool dryRun, keySeen;
     PlannedFile file;
     try {
@@ -36,14 +41,17 @@ CommandResult generateMetadata(string[] args) {
                 project = args[++i];
             else if (args[i] == "--key" && !keySeen && i + 1 < args.length) {
                 keySeen = true;
-                key = args[++i];
+                keys = [args[++i]];
+            } else if (args[i] == "--keys" && !keySeen && i + 1 < args.length) {
+                keySeen = true;
+                keys = parseCompositeKeyFields(args[++i]);
             } else if (args[i] == "--field" && i + 1 < args.length) {
                 auto parts = args[++i].split(":");
                 enforce(parts.length == 2, "Expected field name:type");
                 model.fields ~= FieldModel(parts[0], parseDataType(parts[1]));
             } else throw new Exception("Unknown, duplicate or incomplete option");
         }
-        file = renderMetadata(project, model, key);
+        file = renderMetadata(project, model, keys);
     } catch (Exception e) {
         return CommandResult(2, "", e.msg ~ "\n" ~ metadataUsage);
     }
@@ -53,7 +61,8 @@ CommandResult generateMetadata(string[] args) {
         enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"),
             "Run in the root of an existing generated project");
         auto entity = renderEntity(project, model);
-        enforce(exists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
+        import uim.developer.codegen.writer : pathEntryExists;
+        enforce(pathEntryExists(entity.path) && isFile(entity.path) && !isSymlink(entity.path)
             && readText(entity.path) == entity.content,
             "Fields must match an unchanged generated entity; review custom entities manually");
         if (!exists("metadata")) mkdir("metadata");

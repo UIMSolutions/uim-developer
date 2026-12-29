@@ -104,3 +104,7 @@ New `--json-requests` projects include `httpkey.d`. Upgrade an earlier opted-in 
 ## Explicit read endpoint bindings
 
 After creating an opted-in project and its read adapter, run `uim generate read-endpoint --model metadata/entity_material.json --project sample --expose id --expose description` with the exact existing public projection. This creates a shared endpoint runtime and thin entity-specific registration function. The application must explicitly register a static route ending in `/:id` and supply a trusted per-request context resolver with a scoped use case and object authorization policy. No route is automatically registered. See [Read endpoint generator](docs/architecture/http-read-endpoint.md).
+
+## Composite ERP identities (0.3.7a)
+
+Use `--keys plant,number,lot` for explicit ordered metadata identities and model-driven domain repository, use case, and memory persistence generation with Foundation 0.3.0. Scalar keys remain unchanged. SQL and HTTP read generation are not yet supported for composite models. See [Composite identities](docs/architecture/composite-identities.md).

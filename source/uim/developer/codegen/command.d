@@ -2,7 +2,7 @@ module uim.developer.codegen.command;
 import uim.developer.cli.registry : CommandResult;
 import uim.developer.modeling.entity;
 import uim.developer.codegen.entity : renderEntity;
-import uim.developer.codegen.repository : renderRepository;
+import uim.developer.codegen.repository : renderRepository, compositeKeyDependency, requireCompositeKeyProject;
 import uim.developer.codegen.usecase : renderUseCase;
 import uim.developer.codegen.schema : renderSchema;
 import uim.developer.codegen.persistence : renderMemoryRepository;
@@ -52,7 +52,7 @@ CommandResult generateCode(string[] args) {
     if (args.length >= 2 && args[0] == "schema") return generateSchema(args[1 .. $]);
     if (args.length >= 2 && args[0] == "usecase") return generateUseCase(args[1 .. $]);
     if (args.length >= 2 && args[0] == "repository") return generateRepository(args[1 .. $]);
-    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence|json|read|read-endpoint> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate key --project <slug> [--dry-run]\nUsage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\nUsage: uim generate read-endpoint <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence|json|read|read-endpoint> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field> | --keys field,field,...] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate key --project <slug> [--dry-run]\nUsage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\nUsage: uim generate read-endpoint <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field] [--unique field] [--dry-run]\n");
     EntityModel model;
     model.name = args[1];
     string project;
@@ -95,8 +95,9 @@ unittest {
 }
 
 private CommandResult generateRepository(string[] args) {
-    enum usage = "Usage: uim generate repository <Name> --project <slug> [--key <field>] [--dry-run]\n";
-    string project, key = "id";
+    enum usage = "Usage: uim generate repository <Name> --project <slug> [--key <field> | --keys field,field,...] [--dry-run]\n";
+    string project;
+    string[] keys = ["id"];
     bool dryRun, keySeen;
     import uim.developer.scaffolding.plan : PlannedFile;
     PlannedFile file;
@@ -108,20 +109,26 @@ private CommandResult generateRepository(string[] args) {
                 enforce(validProjectName(project), "Invalid project slug");
             } else if (args[i] == "--key" && !keySeen && i + 1 < args.length) {
                 keySeen = true;
-                key = args[++i];
+                keys = [args[++i]];
+            } else if (args[i] == "--keys" && !keySeen && i + 1 < args.length) {
+                keySeen = true;
+                keys = parseCompositeKeyFields(args[++i]);
             } else throw new Exception("Unknown, duplicate or incomplete option");
         }
-        file = renderRepository(project, args[0], key);
+        file = renderRepository(project, args[0], keys);
     } catch (Exception e) {
         return CommandResult(2, "", e.msg ~ "\n" ~ usage);
     }
-    if (dryRun) return CommandResult(0, file.path ~ "\n\n" ~ file.content, "");
+    if (dryRun) return CommandResult(0, (keys.length > 1 ? "Required in dub.sdl: " ~ compositeKeyDependency ~ "\n" : "")
+        ~ file.path ~ "\n\n" ~ file.content, "");
     try {
         enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"),
             "Run in the root of an existing generated project");
         import std.array : replace;
+        import uim.developer.codegen.writer : pathEntryExists;
+        if (keys.length > 1) requireCompositeKeyProject();
         auto entityPath = file.path.replace("/repositories/repository_", "/entities/entity_");
-        enforce(exists(entityPath) && isFile(entityPath) && !isSymlink(entityPath),
+        enforce(pathEntryExists(entityPath) && isFile(entityPath) && !isSymlink(entityPath),
             "Generate the entity first: " ~ entityPath);
         writeEntity(file);
         return CommandResult(0, "Created " ~ file.path ~ "\n", "");
@@ -238,8 +245,9 @@ unittest {
 }
 
 private CommandResult generatePersistence(string[] args) {
-    enum usage = "Usage: uim generate persistence <Name> --project <slug> --database memory|sqlite|postgres [--key field] [--field name:type ...] [--unique field] [--dry-run]\n";
+    enum usage = "Usage: uim generate persistence <Name> --project <slug> --database memory|sqlite|postgres [--key field | --keys field,field,...] [--field name:type ...] [--unique field] [--dry-run]\n";
     string project, database, key = "id";
+    string[] keys = ["id"];
     bool dryRun, keySeen;
     EntityModel model;
     model.name = args[0];
@@ -257,6 +265,10 @@ private CommandResult generatePersistence(string[] args) {
             else if (args[i] == "--key" && !keySeen && i + 1 < args.length) {
                 keySeen = true;
                 key = args[++i];
+                keys = [key];
+            } else if (args[i] == "--keys" && !keySeen && i + 1 < args.length) {
+                keySeen = true;
+                keys = parseCompositeKeyFields(args[++i]);
             } else if (args[i] == "--field" && i + 1 < args.length) {
                 auto parts = args[++i].split(":");
                 enforce(parts.length == 2, "Expected field name:type");
@@ -264,13 +276,14 @@ private CommandResult generatePersistence(string[] args) {
             } else if (args[i] == "--unique" && i + 1 < args.length) uniqueFields ~= args[++i];
             else throw new Exception("Unknown, duplicate or incomplete option");
         }
+        enforce(keys.length == 1 || database == "memory", "Composite identity is only supported by memory persistence");
         if (database == "memory") {
             enforce(!model.fields.length && !uniqueFields.length, "Memory adapter does not take fields or unique constraints");
-            file = renderMemoryRepository(project, args[0], key);
+            file = renderMemoryRepository(project, args[0], keys);
         } else if (database == "sqlite") file = renderSQLiteRepository(project, model, key, uniqueFields);
         else if (database == "postgres") file = renderPostgresRepository(project, model, key, uniqueFields);
         else throw new Exception("Expected memory, sqlite or postgres");
-        port = renderRepository(project, args[0], key);
+        port = renderRepository(project, args[0], keys);
     } catch (Exception e) {
         return CommandResult(2, "", e.msg ~ "\n" ~ usage);
     }
@@ -278,11 +291,13 @@ private CommandResult generatePersistence(string[] args) {
     try {
         import std.file : readText;
         import std.array : replace;
+        import uim.developer.codegen.writer : pathEntryExists;
+        if (keys.length > 1) requireCompositeKeyProject();
         enforce(exists("dub.sdl") && isFile("dub.sdl") && !isSymlink("dub.sdl"),
             "Run in the root of an existing generated project");
         auto entityPath = port.path.replace("/repositories/repository_", "/entities/entity_");
-        enforce(exists(entityPath) && isFile(entityPath) && !isSymlink(entityPath), "Generate entity first");
-        enforce(exists(port.path) && isFile(port.path) && !isSymlink(port.path)
+        enforce(pathEntryExists(entityPath) && isFile(entityPath) && !isSymlink(entityPath), "Generate entity first");
+        enforce(pathEntryExists(port.path) && isFile(port.path) && !isSymlink(port.path)
             && readText(port.path) == port.content,
             "Repository must match canonical generated port and key; custom ports require manual adapter");
         if (database != "memory") {

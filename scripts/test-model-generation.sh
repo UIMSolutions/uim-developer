@@ -288,6 +288,116 @@ unittest {
     assert(decodeLegacy(parseJSON(encodeLegacy(legacy).toString())) == legacy);
 }
 DTEST
+# Composite identity uses actual Foundation 0.3.0 TypedIdentifier in an opt-in project.
+"$cli" generate entity StockPosition --project model-sample --field plant:string --field number:long --field lot:UUID --field quantity:long
+fields=(--field plant:string --field number:long --field lot:UUID --field quantity:long)
+reject_composite() {
+    local rc=0
+    "$cli" generate "$@" || rc=$?
+    test "$rc" -eq 2
+}
+for keys in plant plant,plant plant, number,plant plant,missing plant,lot,number; do
+    reject_composite metadata StockPosition --project model-sample "${fields[@]}" --keys "$keys" --dry-run
+done
+reject_composite metadata StockPosition --project model-sample "${fields[@]}" --key plant --keys plant,number --dry-run
+"$cli" generate metadata StockPosition --project model-sample "${fields[@]}" --keys plant,number,lot
+composite=metadata/entity_stockposition.json
+python3 - <<'PY'
+import json
+with open("metadata/entity_stockposition.json") as f:
+    entity = json.load(f)["entities"][0]
+assert entity["identityFields"] == ["plant", "number", "lot"]
+assert [field["name"] for field in entity["fields"] if field["identity"]] == entity["identityFields"]
+PY
+composite_entity=source/project_model_sample/domain/entities/entity_stockposition.d
+cp "$composite_entity" "$work/composite-entity"
+rm "$composite_entity"
+"$cli" generate entity --model "$composite" --project model-sample
+cmp "$composite_entity" "$work/composite-entity"
+"$cli" generate json --model "$composite" --project model-sample
+cmp "$core" "$work/original-jsoncore.d"
+composite_port=source/project_model_sample/domain/repositories/repository_stockposition.d
+composite_memory=source/project_model_sample/infrastructure/persistence/memory_stockposition.d
+"$cli" generate repository --model "$composite" --project model-sample --dry-run > "$work/composite-preview"
+grep -Fq 'TypedIdentifier!("project_model_sample.StockPosition", StockPositionIdentity)' "$work/composite-preview"
+cp dub.sdl "$work/composite-manifest-before"
+rc=0
+"$cli" generate repository --model "$composite" --project model-sample || rc=$?
+test "$rc" -eq 1
+test ! -e "$composite_port"
+cmp dub.sdl "$work/composite-manifest-before"
+printf '\ndependency "uim-foundation:core" version="0.3.0"\n' >> dub.sdl
+cp dub.sdl "$work/composite-manifest-opt-in"
+reject_composite repository --model "$composite" --project model-sample --key plant --dry-run
+reject_composite repository StockPosition --project model-sample --keys plant,number --key plant --dry-run
+"$cli" generate repository --model "$composite" --project model-sample
+"$cli" generate usecase --model "$composite" --project model-sample
+cp "$composite_port" "$work/composite-port"
+printf '\n// changed port\n' >> "$composite_port"
+rc=0
+"$cli" generate persistence --model "$composite" --project model-sample --database memory || rc=$?
+test "$rc" -ne 0
+test ! -e "$composite_memory"
+cp "$work/composite-port" "$composite_port"
+"$cli" generate persistence --model "$composite" --project model-sample --database memory
+cmp dub.sdl "$work/composite-manifest-opt-in"
+for database in sqlite postgres; do
+    for kind in schema persistence; do
+        reject_composite "$kind" --model "$composite" --project model-sample --database "$database"
+        reject_composite "$kind" --model "$composite" --project model-sample --database "$database" --dry-run
+    done
+    reject_composite persistence StockPosition --project model-sample --database "$database" --keys plant,number,lot "${fields[@]}" --dry-run
+    test ! -e "schema/${database}_entity_stockposition.sql"
+    test ! -e "source/project_model_sample/infrastructure/persistence/${database}_stockposition.d"
+done
+for kind in read read-endpoint; do
+    reject_composite "$kind" --model "$composite" --project model-sample --expose plant
+    reject_composite "$kind" --model "$composite" --project model-sample --expose plant --dry-run
+done
+test ! -e source/project_model_sample/presentation/http/read_stockposition.d
+test ! -e source/project_model_sample/presentation/http/readendpoint_stockposition.d
+cmp "$composite_port" "$work/composite-port"
+
+cat > source/project_model_sample/infrastructure/persistence/composite_identity_test.d <<'DTEST'
+module project_model_sample.infrastructure.persistence.composite_identity_test;
+unittest {
+    import project_model_sample.domain.entities.entity_stockposition;
+    import project_model_sample.domain.repositories.repository_stockposition;
+    import project_model_sample.infrastructure.persistence.memory_stockposition;
+    import project_model_sample.application.usecases.manage_stockposition;
+    import uim.foundation.core.datatypes.identifiers.helper : isCompositeKey;
+    import std.uuid : UUID;
+    static assert(isCompositeKey!StockPositionIdentity);
+    auto firstLot = UUID("12345678-1234-1234-1234-123456789abc");
+    auto secondLot = UUID("12345678-1234-1234-1234-123456789abd");
+    auto a = StockPosition("0001", 0, firstLot, 3);
+    auto b = StockPosition("1", 0, firstLot, 4);
+    auto c = StockPosition("0001", 1, firstLot, 5);
+    auto d = StockPosition("0001", 0, secondLot, 6);
+    auto key = keyOfStockPosition(a);
+    assert(key.isAssigned && key.value.plant == "0001" && key.value.number == 0 && key.value.lot == firstLot);
+    assert(key != StockPositionKey.init);
+    auto repo = new MemoryStockPositionRepository;
+    auto independent = new MemoryStockPositionRepository;
+    auto service = new StockPositionUseCases(repo);
+    foreach (item; [a,b,c,d])
+        assert(service.create(item) == StockPositionChangeResult.success);
+    assert(service.create(a) == StockPositionChangeResult.conflict);
+    assert(service.list().length == 4 && independent.list().length == 0);
+    StockPosition found;
+    foreach (item; [a,b,c,d])
+        assert(service.find(keyOfStockPosition(item), found) && found == item);
+    assert(!service.find(StockPositionKey.init, found));
+    a.quantity = 9;
+    assert(service.update(a) == StockPositionChangeResult.success);
+    assert(service.find(key, found) && found == a);
+    assert(service.remove(key) == StockPositionChangeResult.success);
+    assert(!service.find(key, found));
+    foreach (item; [b,c,d])
+        assert(service.find(keyOfStockPosition(item), found) && found == item);
+}
+DTEST
+
 dub build --compiler="$compiler"
 dub test --compiler="$compiler"
 
