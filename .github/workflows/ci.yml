@@ -334,6 +334,7 @@ jobs:
           sudo pg_ctlcluster 16 main start || sudo pg_ctlcluster 16 main status
           sudo -u postgres psql -p 5432 -v ON_ERROR_STOP=1 -c "CREATE ROLE uim LOGIN PASSWORD 'ci-only-password'"
           sudo -u postgres createdb -p 5432 -O uim uim_test
+          sudo -u postgres createdb -p 5432 -O uim uim_composite_test
           PGPASSWORD=ci-only-password psql -h 127.0.0.1 -p 5432 -U uim -d uim_test -v ON_ERROR_STOP=1 -c 'SELECT version()'
       - name: PostgreSQL integration tests
         run: |
@@ -445,4 +446,4 @@ jobs:
           DTEST
           dub build --compiler="$DC"
           UIM_TEST_POSTGRES_CORE=1 dub test --compiler="$DC"
-          UIM_TEST_POSTGRES_CORE=1 bash "$GITHUB_WORKSPACE/scripts/test-composite-sql.sh" "$cli" "$DC" postgres
+          PGDATABASE=uim_composite_test UIM_TEST_POSTGRES_CORE=1 bash "$GITHUB_WORKSPACE/scripts/test-composite-sql.sh" "$cli" "$DC" postgres

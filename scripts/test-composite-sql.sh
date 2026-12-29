@@ -5,25 +5,19 @@ cli="$(realpath "$1")"
 compiler="$2"
 database="$3"
 work="$(mktemp -d)"
-pg_schema=
-cleanup() {
-    if test -n "$pg_schema"; then
-        psql -v ON_ERROR_STOP=1 -c "DROP SCHEMA \"$pg_schema\" CASCADE" >/dev/null || true
-    fi
-    rm -rf "$work"
-}
-trap cleanup EXIT
+trap 'rm -rf "$work"' EXIT
 case "$database" in
     sqlite) key_number=uint ;;
     postgres)
-        # Explicit opt-in; use an isolated schema in a disposable test database.
+        # Explicit opt-in; CI provisions a separate disposable database.
+        # The generated libpq Connection sets options itself, so PGOPTIONS
+        # cannot configure its search_path. Keep its default path unchanged.
         test "${UIM_TEST_POSTGRES_CORE:-}" = 1
-        test -n "${PGDATABASE:-}"
-        pg_candidate="uim_composite_$(basename "$work" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
-        psql -v ON_ERROR_STOP=1 -c "CREATE SCHEMA \"$pg_candidate\""
-        pg_schema="$pg_candidate"
-        export PGOPTIONS="-c search_path=$pg_schema"
-        test "$(psql -Atqc 'SELECT current_schema()')" = "$pg_schema"
+        test "${PGDATABASE:-}" = uim_composite_test
+        unset PGOPTIONS
+        test "$(psql -Atqc 'SELECT current_database()')" = uim_composite_test
+        test "$(psql -Atqc 'SELECT current_schema()')" = public
+        test "$(psql -Atqc "SELECT to_regclass('public.entity_compositestock') IS NULL AND to_regclass('public.entity_compositekeyonly') IS NULL")" = t
         key_number=ulong
         ;;
     *) exit 2 ;;
