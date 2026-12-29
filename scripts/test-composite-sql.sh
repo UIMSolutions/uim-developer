@@ -19,10 +19,11 @@ case "$database" in
         # Explicit opt-in; use an isolated schema in a disposable test database.
         test "${UIM_TEST_POSTGRES_CORE:-}" = 1
         test -n "${PGDATABASE:-}"
-        pg_candidate="uim_composite_$(basename "$work" | tr -cd '[:alnum:]')"
+        pg_candidate="uim_composite_$(basename "$work" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')"
         psql -v ON_ERROR_STOP=1 -c "CREATE SCHEMA \"$pg_candidate\""
         pg_schema="$pg_candidate"
         export PGOPTIONS="-c search_path=$pg_schema"
+        test "$(psql -Atqc 'SELECT current_schema()')" = "$pg_schema"
         key_number=ulong
         ;;
     *) exit 2 ;;
