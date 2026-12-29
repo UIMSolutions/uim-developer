@@ -6,7 +6,7 @@ Native developer toolchain for UIM and Neko applications. Offline-first, modular
 
 ## Project scaffolding 0.2.0 (development)
 
-Requires DUB and LDC or DMD. No external DUB dependencies.
+Requires DUB and LDC or DMD. The developer tool pins UIM Foundation 0.3.0 and UIM Framework 26.12.4. The first dependency resolution needs a registry or populated cache. Generated templates retain their own independent dependency declarations.
 
 ```sh
 dub build --compiler=ldc2
