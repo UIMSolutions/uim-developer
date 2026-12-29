@@ -1,6 +1,6 @@
-# Composite identities (Phase 0.3.7a)
+# Composite identities (Phases 0.3.7a–b)
 
-An ERP record may identify a stock position by plant, numeric material number and lot UUID together. This increment supports **ordered, typed composite identities** in the existing Foundation EMF catalog, domain repository and instance-local memory adapter. It does not change scalar keys or require HTTP/SQL dependencies.
+An ERP record may identify a stock position by plant, numeric material number and lot UUID together. This increment supports **ordered, typed composite identities** in the existing Foundation EMF catalog, domain repository, instance-local memory adapter, and SQLite/PostgreSQL adapters. It does not change scalar keys or require HTTP dependencies.
 
 ## Use
 
@@ -21,9 +21,27 @@ dub test
 - Canonical EMF schema 0.1 already supports `identityFields` arrays. Import/export keeps every identity component and rejects noncanonical, unsupported or reordered metadata. No new interchange format.
 - Generated `StockPositionIdentity` derives each component type via `typeof` from the D entity, opts into Foundation's `isCompositeKey` and uses `TypedIdentifier!("project_inventory.StockPosition", StockPositionIdentity)` as the repository key. `keyOfStockPosition(item)` derives the entire key. The generated static assertions verify permissible types and field order. There is no delimiter concatenation, numeric coercion, or surrogate.
 - Key extraction preserves text (including leading zeros), zero and UUID values without adding component-level business rules. Domain validation remains the application's responsibility. Unassigned identifiers do not identify a stored record. The memory adapter uses Foundation's key value semantics and instance-local storage. The existing use case uses the same typed port.
-- The generator never edits the project's manifest. A write of a composite repository/memory adapter requires exact Foundation core 0.3.0 or existing Foundation JSON 0.3.0 (which depends on core); preview requires no dependency. In a project already opted in via JSON, omit the `printf` step.
-- Manual generation uses the same `--keys plant,number,lot` for repository and memory persistence; use model mode to validate fields against canonical entity source before writing. Manual field existence/types/order are compile-time checked, not inferred by parsing D.
-- SQL schema, SQLite/PostgreSQL adapters, single-record HTTP read and endpoint generation reject composite model catalogs, even in dry runs. Explicit composite options are not accepted by those scalar generators. The JSON entity codec itself is unchanged and treats fields as fields, not as a transport key format. No routing, authentication, authorization or mutation changes.
+- The generator never edits the project's manifest. A write of a composite repository or persistence adapter requires exact Foundation core 0.3.0 or existing Foundation JSON 0.3.0 (which depends on core); preview requires no dependency. In a project already opted in via JSON, omit the `printf` step.
+- Manual generation uses the same `--keys plant,number,lot` for repository, schema and persistence; use model mode to validate fields against canonical entity source before writing. Manual field existence/types/order are compile-time checked, not inferred by parsing D.
+- Single-record HTTP read and endpoint generation still reject composite model catalogs, even in dry runs. Explicit composite options are not accepted by those scalar HTTP generators. The JSON entity codec itself is unchanged and treats fields as fields, not as a transport key format. No routing, authentication, authorization or mutation changes.
 - Developer's own dependency upgrade is handled independently by PR #44. This increment reuses the already published Foundation APIs and does not add Framework to the generated domain.
 
-CI runs the existing model-generated integration suite for LDC and DMD, including an actual Foundation 0.3.0 consumer, text/number/UUID distinction, CRUD by composite key, duplicate/malformed key rejection, matching canonical prerequisites, and rejection of unsupported backend/HTTP generation.
+CI runs the existing model-generated integration suite for LDC and DMD, including an actual Foundation 0.3.0 consumer, text/number/UUID distinction, CRUD by composite key, duplicate/malformed key rejection, matching canonical prerequisites, and rejection of unsupported SQL field types and HTTP generation.
+
+## SQL persistence (0.3.7b)
+
+Select `--database sqlite` or `--database postgres` when creating a database-enabled project. After generating the entity, metadata, port and use case as above, replace the memory adapter command with the desired SQL commands:
+
+```sh
+uim generate schema --model metadata/entity_stockposition.json --project inventory --database sqlite
+uim generate persistence --model metadata/entity_stockposition.json --project inventory --database sqlite
+```
+
+For PostgreSQL, use `postgres` in both commands. Apply the reviewed schema explicitly using the application's deployment process. The generator does not alter existing manifests, schemas, database rows, migration registries or production routes.
+
+- DDL emits one ordered table-level `PRIMARY KEY ("plant", "number", "lot")`, with each component `NOT NULL`. Individual components are not implicitly unique. The existing `--unique` option applies only to non-key fields and must be identical for schema and persistence.
+- Inserts target the **complete** primary key in `ON CONFLICT`. A duplicate composite identity returns false. Other constraint violations remain errors.
+- Lookups, updates and deletes match all components with separate parameter bindings (SQLite `?`, PostgreSQL `$1`, etc.). Updates never assign the key components; for a key-only entity the adapter performs an existence-preserving self-assignment of the first column. An unassigned Foundation identifier returns false before a lookup/delete.
+- The existing shared codecs retain their restrictions: SQLite rejects `ulong` and adapters reject unsupported `SysTime` fields; PostgreSQL supports `ulong` via its existing numeric codec. The application's validation, scope/authorization and transaction boundaries remain its responsibility.
+- The adapter requires the same canonical repository, entity and schema, including the complete key and unique fields. Existing or symlinked outputs are not overwritten. Use `--dry-run` to preview without writes. Manual `--keys` supports the same ordered field list.
+- CI exercises the same generated repository tests on both real database engines with LDC and DMD, including distinct text/numeric/UUID components, numeric boundaries, bound quoted text, duplicate primary and unique constraints, missing/unassigned keys, reopening, key-only updates and tampered prerequisites.

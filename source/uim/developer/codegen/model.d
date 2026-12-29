@@ -52,9 +52,8 @@ string[] expandModelArguments(string[] args) {
     auto imported = importModelCatalog(cast(string)data.idup);
     bool composite = imported.keys.length > 1;
     if (composite)
-        enforce(["entity", "repository", "usecase", "json"].canFind(kind) ||
-            (kind == "persistence" && database == "memory"),
-            "Composite identity is not yet supported for SQL or HTTP read generators");
+        enforce(kind != "read" && kind != "read-endpoint",
+            "Composite identity is not yet supported for HTTP read generators");
     // Validate the same generated source before any dependent model-mode write.
     // JSON, read and read-endpoint perform their own path preflight before reading the canonical entity.
     // Other dry runs remain independent of the current project filesystem.
