@@ -57,6 +57,54 @@ void validate(EntityModel model) {
     }
 }
 
+/// Explicit bounded identity; fields follow declaration order.
+void validateIdentityNames(string[] keys) {
+    enforce(keys.length >= 1 && keys.length <= 8, "Expected 1 to 8 identity fields");
+    string[] seen;
+    foreach (key; keys) {
+        enforce(validIdentifier(key) && !seen.canFind(key), "Invalid or duplicate identity field: " ~ key);
+        if (keys.length > 1)
+            enforce(!["isIdentifierKey", "opEquals", "opCmp", "opAssign", "toHash", "toString"].canFind(key),
+                "Reserved composite identity field: " ~ key);
+        seen ~= key;
+    }
+}
+
+string[] parseCompositeKeyFields(string value) {
+    import std.string : split;
+    auto keys = value.split(",");
+    enforce(keys.length >= 2, "--keys requires at least two comma-separated fields");
+    validateIdentityNames(keys);
+    return keys;
+}
+
+void validateIdentityFields(EntityModel model, string[] keys) {
+    validate(model);
+    validateIdentityNames(keys);
+    string[] ordered;
+    foreach (field; model.fields) {
+        if (!keys.canFind(field.name)) continue;
+        enforce([DataType.string_, DataType.int_, DataType.uint_, DataType.long_, DataType.ulong_, DataType.uuid].canFind(field.type),
+            "Unsupported identity field type: " ~ field.name);
+        if (keys.length > 1)
+            enforce(field.name != model.name ~ "Identity", "Field conflicts with generated identity type");
+        ordered ~= field.name;
+    }
+    enforce(ordered == keys, "Identity fields must exist and follow entity field order");
+}
+
+unittest {
+    import std.exception : assertThrown;
+    auto model = EntityModel("Stock", [FieldModel("plant", DataType.string_), FieldModel("number", DataType.long_), FieldModel("enabled", DataType.bool_)]);
+    validateIdentityFields(model, ["plant", "number"]);
+    assert(parseCompositeKeyFields("plant,number") == ["plant", "number"]);
+    foreach (invalid; ["plant", "plant,", "plant,plant", "plant,isIdentifierKey", "a,b,c,d,e,f,g,h,i"])
+        assertThrown(parseCompositeKeyFields(invalid));
+    assertThrown(validateIdentityFields(model, ["number", "plant"]));
+    assertThrown(validateIdentityFields(model, ["plant", "missing"]));
+    assertThrown(validateIdentityFields(model, ["plant", "enabled"]));
+}
+
 unittest {
     import std.exception : assertThrown;
     assert(validIdentifier("version_"));

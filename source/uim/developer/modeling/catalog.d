@@ -9,7 +9,13 @@ import std.string : strip;
 
 struct ImportedModel {
     EntityModel model;
-    string key;
+    string[] keys;
+
+    /// Scalar-only accessor; never silently return the first component.
+    @property string key() const {
+        enforce(keys.length == 1, "Expected a single identity field");
+        return keys[0];
+    }
 }
 
 /// Accept only the lossless, canonical single-entity Developer catalog subset.
@@ -24,16 +30,16 @@ ImportedModel importModelCatalog(string document) {
     enforce(entities.length == 1, "Expected exactly one entity");
     auto entity = entities[0];
     auto keys = entity["identityFields"].array;
-    enforce(keys.length == 1, "Expected exactly one identity");
+    enforce(keys.length >= 1 && keys.length <= 8, "Expected 1 to 8 identity fields");
     ImportedModel result;
     result.model.name = entity["name"].str;
-    result.key = keys[0].str;
+    foreach (key; keys) result.keys ~= key.str;
     auto fields = entity["fields"].array;
     enforce(fields.length > 0 && fields.length <= 256, "Invalid field count");
     foreach (field; fields)
         result.model.fields ~= FieldModel(field["name"].str, parseDataType(field["typeName"].str));
     auto registry = new ModelRegistry();
-    enforce(registry.register(toEmfMetadata(result.model, result.key)), "Duplicate entity");
+    enforce(registry.register(toEmfMetadata(result.model, result.keys)), "Duplicate entity");
     auto canonical = serializeModelCatalog(registry);
     enforce(jsonEqual(root, parseDocument(canonical)), "Unsupported or inconsistent model metadata");
     enforce(document.strip == canonical, "Expected canonical Developer catalog encoding");
@@ -56,4 +62,19 @@ unittest {
     assertThrown(importModelCatalog(text.replace("\"required\":true", "\"required\":false")));
     assertThrown(importModelCatalog(text.replace("\"constraints\":{}", "\"constraints\":{\"minimum\":0}")));
     assertThrown(importModelCatalog(text.replace("\"schemaVersion\":", "\"schemaVersion\":\"0.1\",\"schemaVersion\":")));
+}
+
+unittest {
+    import uim.developer.codegen.metadata : renderMetadata;
+    import uim.developer.modeling.entity : DataType;
+    import std.exception : assertThrown;
+    import std.array : replace;
+    auto model = EntityModel("Stock", [FieldModel("plant", DataType.string_), FieldModel("number", DataType.long_), FieldModel("lot", DataType.uuid)]);
+    auto text = renderMetadata("sample", model, ["plant", "number", "lot"]).content;
+    auto imported = importModelCatalog(text);
+    assert(imported.model == model && imported.keys == ["plant", "number", "lot"]);
+    assertThrown(imported.key);
+    assert(renderMetadata("sample", imported.model, imported.keys).content == text);
+    assertThrown(importModelCatalog(text.replace(`"identityFields":["plant","number","lot"]`, `"identityFields":["number","plant","lot"]`)));
+    assertThrown(importModelCatalog(text.replace(`"identityFields":["plant","number","lot"]`, `"identityFields":["plant","plant","lot"]`)));
 }
