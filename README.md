@@ -107,4 +107,8 @@ After creating an opted-in project and its read adapter, run `uim generate read-
 
 ## Composite ERP identities (0.3.7a)
 
-Use `--keys plant,number,lot` for explicit ordered metadata identities and model-driven domain repository, use case, and memory persistence generation with Foundation 0.3.0. Scalar keys remain unchanged. SQL and HTTP read generation are not yet supported for composite models. See [Composite identities](docs/architecture/composite-identities.md).
+Use `--keys plant,number,lot` for explicit ordered metadata identities and model-driven domain repository, use case, and memory persistence generation with Foundation 0.3.0. Scalar keys remain unchanged. SQLite and PostgreSQL support composite schema and persistence; HTTP read generation remains unsupported for composite models. See [Composite identities](docs/architecture/composite-identities.md).
+
+## Composite SQL persistence (0.3.7b)
+
+Generate a matching `schema` and `persistence` adapter with `--model ... --database sqlite|postgres` for the same ordered composite identity. Explicit manual mode accepts `--keys plant,number,lot`. Apply the reviewed schema explicitly. See [Composite identities](docs/architecture/composite-identities.md).

@@ -341,12 +341,16 @@ test ! -e "$composite_memory"
 cp "$work/composite-port" "$composite_port"
 "$cli" generate persistence --model "$composite" --project model-sample --database memory
 cmp dub.sdl "$work/composite-manifest-opt-in"
+# SQL now accepts the full ordered model key, never a scalar fallback.
 for database in sqlite postgres; do
     for kind in schema persistence; do
-        reject_composite "$kind" --model "$composite" --project model-sample --database "$database"
-        reject_composite "$kind" --model "$composite" --project model-sample --database "$database" --dry-run
+        "$cli" generate "$kind" --model "$composite" --project model-sample --database "$database" --dry-run > "$work/composite-model-preview"
+        "$cli" generate "$kind" StockPosition --project model-sample --database "$database" --keys plant,number,lot "${fields[@]}" --dry-run > "$work/composite-manual-preview"
+        cmp "$work/composite-model-preview" "$work/composite-manual-preview"
+        reject_composite "$kind" --model "$composite" --project model-sample --database "$database" --key plant --dry-run
+        reject_composite "$kind" StockPosition --project model-sample --database "$database" --keys plant,lot,number "${fields[@]}" --dry-run
+        reject_composite "$kind" StockPosition --project model-sample --database "$database" --key plant --keys plant,number,lot "${fields[@]}" --dry-run
     done
-    reject_composite persistence StockPosition --project model-sample --database "$database" --keys plant,number,lot "${fields[@]}" --dry-run
     test ! -e "schema/${database}_entity_stockposition.sql"
     test ! -e "source/project_model_sample/infrastructure/persistence/${database}_stockposition.d"
 done

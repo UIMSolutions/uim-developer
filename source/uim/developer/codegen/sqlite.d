@@ -1,15 +1,22 @@
 module uim.developer.codegen.sqlite;
 import uim.developer.modeling.entity;
-import uim.developer.codegen.schema : renderSchema;
+import uim.developer.codegen.schema : renderSchema, identityColumns;
 import uim.developer.scaffolding.plan : PlannedFile;
 import uim.foundation.strings.lower : lower;
 import std.array : replace, join;
 import std.conv : to;
 import std.exception : enforce;
+import std.algorithm : canFind, map;
 
 /// Generates only entity-specific SQL and mapping. Schema application is explicit.
 PlannedFile renderSQLiteRepository(string project, EntityModel model, string key = "id", string[] uniqueFields = null) {
-    auto schema = renderSchema(project, model, "sqlite", key, uniqueFields);
+    return renderSQLiteRepository(project, model, [key], uniqueFields);
+}
+
+PlannedFile renderSQLiteRepository(string project, EntityModel model, string[] keys, string[] uniqueFields = null) {
+    renderSchema(project, model, "sqlite", keys, uniqueFields);
+    auto keyColumns = identityColumns(keys);
+    bool composite = keys.length > 1;
     foreach (field; model.fields)
         enforce(field.type != DataType.dateTime && field.type != DataType.ulong_, "Unsupported SQLite codec: " ~ field.name);
     auto ns = "project_" ~ project.replace("-", "_");
@@ -23,19 +30,25 @@ PlannedFile renderSQLiteRepository(string project, EntityModel model, string key
         placeholders ~= "?";
         readFields ~= "    item." ~ field.name ~ " = readValue!(typeof(item." ~ field.name ~ "))(stmt, " ~ i.to!string ~ ");\n";
         createBindings ~= "        bindValue(c, stmt, " ~ (i + 1).to!string ~ ", item." ~ field.name ~ ");\n";
-        if (field.name != key) {
+        if (!keys.canFind(field.name)) {
             assignments ~= quoted ~ " = ?";
             updateBindings ~= "        bindValue(c, stmt, " ~ updateIndex.to!string ~ ", item." ~ field.name ~ ");\n";
             ++updateIndex;
         }
     }
     // A key-only entity still has a meaningful existence-preserving update.
-    if (!assignments.length) assignments ~= "\"" ~ key ~ "\" = \"" ~ key ~ "\"";
-    updateBindings ~= "        bindValue(c, stmt, " ~ updateIndex.to!string ~ ", item." ~ key ~ ");\n";
+    if (!assignments.length) assignments ~= keyColumns[0] ~ " = " ~ keyColumns[0];
+    string keyBindings;
+    foreach (i, key; keys) {
+        updateBindings ~= "        bindValue(c, stmt, " ~ updateIndex.to!string ~ ", item." ~ key ~ ");\n";
+        ++updateIndex;
+        keyBindings ~= "        bindValue(c, stmt, " ~ (i + 1).to!string ~ ", " ~ (composite ? "parts." ~ key : "key") ~ ");\n";
+    }
+    auto keyGuard = composite ? "        if (!key.isAssigned) return false;\n        auto parts = key.value;\n" : "";
     auto table = "\"entity_" ~ leaf ~ "\"";
-    auto predicate = " WHERE \"" ~ key ~ "\" = ?";
+    auto predicate = " WHERE " ~ keyColumns.map!(column => column ~ " = ?").join(" AND ");
     auto selectSQL = "SELECT " ~ columns.join(", ") ~ " FROM " ~ table;
-    auto insertSQL = "INSERT INTO " ~ table ~ " (" ~ columns.join(", ") ~ ") VALUES (" ~ placeholders.join(", ") ~ ") ON CONFLICT(\"" ~ key ~ "\") DO NOTHING";
+    auto insertSQL = "INSERT INTO " ~ table ~ " (" ~ columns.join(", ") ~ ") VALUES (" ~ placeholders.join(", ") ~ ") ON CONFLICT(" ~ keyColumns.join(", ") ~ ") DO NOTHING";
     auto updateSQL = "UPDATE " ~ table ~ " SET " ~ assignments.join(", ") ~ predicate;
     auto deleteSQL = "DELETE FROM " ~ table ~ predicate;
     auto code = (q"END
@@ -75,12 +88,11 @@ final class SQLite@ENTITY@Repository : @ENTITY@Repository {
     }
 
     bool find(@ENTITY@Key key, out @ENTITY@ item) {
-        auto c = new Connection(path, false);
+@KEYGUARD@        auto c = new Connection(path, false);
         scope(exit) c.close();
         auto stmt = c.prepare(@FIND@);
         scope(exit) sqlite3_finalize(stmt);
-        bindValue(c, stmt, 1, key);
-        auto rc = sqlite3_step(stmt);
+@KEYBIND@        auto rc = sqlite3_step(stmt);
         if (rc == DONE) return false;
         enforce(rc == ROW, "SQLite read failed");
         item = mapRow(stmt);
@@ -106,18 +118,18 @@ final class SQLite@ENTITY@Repository : @ENTITY@Repository {
     }
 
     bool remove(@ENTITY@Key key) {
-        auto c = new Connection(path, false);
+@KEYGUARD@        auto c = new Connection(path, false);
         scope(exit) c.close();
         auto stmt = c.prepare(@DELETE@);
         scope(exit) sqlite3_finalize(stmt);
-        bindValue(c, stmt, 1, key);
-        enforce(sqlite3_step(stmt) == DONE, "SQLite delete failed");
+@KEYBIND@        enforce(sqlite3_step(stmt) == DONE, "SQLite delete failed");
         return sqlite3_changes(c.db) != 0;
     }
 }
 END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", model.name)
     .replace("@READ@", readFields).replace("@CREATE@", createBindings).replace("@UPDATEBIND@", updateBindings)
-    .replace("@SELECT@", literal(selectSQL ~ " ORDER BY \"" ~ key ~ "\""))
+    .replace("@KEYGUARD@", keyGuard).replace("@KEYBIND@", keyBindings)
+    .replace("@SELECT@", literal(selectSQL ~ " ORDER BY " ~ keyColumns.join(", ")))
     .replace("@FIND@", literal(selectSQL ~ predicate)).replace("@INSERT@", literal(insertSQL))
     .replace("@UPDATE@", literal(updateSQL)).replace("@DELETE@", literal(deleteSQL));
     return PlannedFile("source/" ~ ns ~ "/infrastructure/persistence/sqlite_" ~ leaf ~ ".d", code);
@@ -136,4 +148,17 @@ unittest {
     assert(file.content.canFind("item.code"));
     assert(file.content.canFind("ON CONFLICT"));
     assertThrown(renderSQLiteRepository("sample", EntityModel("Bad", [FieldModel("id", DataType.uuid), FieldModel("time", DataType.dateTime)])));
+}
+
+unittest {
+    import std.algorithm : canFind;
+    auto model = EntityModel("Stock", [FieldModel("plant", DataType.string_), FieldModel("quantity", DataType.long_), FieldModel("lot", DataType.uuid)]);
+    auto file = renderSQLiteRepository("sample", model, ["plant", "lot"]);
+    assert(file.content.canFind("bindValue(c, stmt, 1, parts.plant);"));
+    assert(file.content.canFind("bindValue(c, stmt, 2, parts.lot);"));
+    assert(file.content.canFind("bindValue(c, stmt, 1, item.quantity);"));
+    assert(file.content.canFind("bindValue(c, stmt, 2, item.plant);"));
+    assert(file.content.canFind("bindValue(c, stmt, 3, item.lot);"));
+    assert(file.content.canFind(`WHERE \"plant\" = ? AND \"lot\" = ?`));
+    assert(file.content.canFind("if (!key.isAssigned) return false;"));
 }
