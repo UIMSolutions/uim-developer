@@ -56,6 +56,8 @@ SQLite-generated webapps support UIM_DATABASE=sqlite (default) or memory at star
 
 ## Entity generation
 
+Use [model preview](docs/architecture/model-preview.md) to review both D and JSON without writing any files. Try `uim model preview Vehicle --project fleet --field id:long --field plate:string`.
+
 From an existing generated service/webapp/neko-app root: `uim generate entity Material --project neko-material --field id:UUID --field description:string --field quantity:long`. Add `--dry-run` to preview. Uses existing domain directories; no overwrite. See docs/architecture/entity-generator.md.
 
 ## Repository generation
