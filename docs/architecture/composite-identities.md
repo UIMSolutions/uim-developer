@@ -1,6 +1,6 @@
 # Composite identities (Phases 0.3.7a–c)
 
-An ERP record may identify a stock position by plant, numeric material number and lot UUID together. This increment supports **ordered, typed composite identities** in the existing Foundation EMF catalog, domain repository, instance-local memory adapter, and SQLite/PostgreSQL adapters. It does not change scalar keys or require HTTP dependencies.
+An ERP record may identify a stock position by plant, numeric material number and lot UUID together. This increment supports **ordered, typed composite identities** in the existing Foundation EMF catalog, domain repository, instance-local memory adapter, SQLite/PostgreSQL adapters, and opt-in typed HTTP read adapter. Scalar keys are unchanged; the domain and persistence generators do not require HTTP dependencies.
 
 ## Use
 
@@ -23,7 +23,7 @@ dub test
 - Key extraction preserves text (including leading zeros), zero and UUID values without adding component-level business rules. Domain validation remains the application's responsibility. Unassigned identifiers do not identify a stored record. The memory adapter uses Foundation's key value semantics and instance-local storage. The existing use case uses the same typed port.
 - The generator never edits the project's manifest. A write of a composite repository or persistence adapter requires exact Foundation core 0.3.0 or existing Foundation JSON 0.3.0 (which depends on core); preview requires no dependency. In a project already opted in via JSON, omit the `printf` step.
 - Manual generation uses the same `--keys plant,number,lot` for repository, schema and persistence; use model mode to validate fields against canonical entity source before writing. Manual field existence/types/order are compile-time checked, not inferred by parsing D.
-- Single-record HTTP read adapters now support ordered composite identities (0.3.7c). The automatic endpoint generator still rejects composite catalogs and options, even in dry runs. The JSON entity codec itself is unchanged and treats fields as fields, not as a transport key format. No routing, authentication, authorization or mutation changes.
+- Single-record HTTP read adapters now support ordered composite identities (0.3.7c). The automatic endpoint generator still rejects composite catalogs and options, even in dry runs. The JSON entity codec itself is unchanged and treats fields as fields, not as a transport key format. No routing, authentication or mutation changes. The typed read adapter requires an explicit authorization policy.
 - Developer's own dependency upgrade is handled independently by PR #44. This increment reuses the already published Foundation APIs and does not add Framework to the generated domain.
 
 CI runs the existing model-generated integration suite for LDC and DMD, including an actual Foundation 0.3.0 consumer, text/number/UUID distinction, CRUD by composite key, duplicate/malformed key rejection, matching canonical prerequisites, and rejection of unsupported SQL field types and composite endpoint registration.

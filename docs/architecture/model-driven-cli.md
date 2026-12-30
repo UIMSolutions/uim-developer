@@ -10,6 +10,6 @@ Model mode forwards exact fields and identity to the existing SQLite renderer wh
 
 Before non-dry-run dependent model-mode generation, the existing entity must match canonical rendering byte-for-byte. Use case and persistence generation also require the canonical repository and key. Custom sources are intentionally rejected rather than overwritten or guessed. Dry runs and the legacy non-model CLI retain their previous behavior. Integration tests exercise rejection of modified entity and repository files.
 
-## Composite identities (0.3.7a)
+## Composite identities (0.3.7a–c)
 
-Model mode preserves ordered composite identities for entity, repository, use case, JSON and memory persistence generation. Schema, SQL persistence and HTTP read/endpoint generation reject composite models explicitly. See [Composite identities](composite-identities.md).
+Model mode preserves ordered composite identities for entity, repository, use case, JSON, memory persistence, SQLite/PostgreSQL schema and persistence, and typed HTTP read adapter generation. HTTP read-endpoint generation rejects composite models explicitly until a transport-key contract is available. See [Composite identities](composite-identities.md).
