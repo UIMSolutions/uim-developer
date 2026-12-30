@@ -360,8 +360,12 @@ grep -Fq 'keyOfStockPosition(item) == key' "$work/composite-read-preview"
 rc=0
 "$cli" generate read --model "$composite" --project model-sample --expose plant || rc=$?
 test "$rc" -eq 1
-reject_composite read-endpoint --model "$composite" --project model-sample --expose plant
-reject_composite read-endpoint --model "$composite" --project model-sample --expose plant --dry-run
+"$cli" generate read-endpoint --model "$composite" --project model-sample --expose plant --dry-run > "$work/composite-endpoint-preview"
+grep -Fq 'registerStockPositionReadEndpoint' "$work/composite-endpoint-preview"
+rc=0
+"$cli" generate read-endpoint --model "$composite" --project model-sample --expose plant || rc=$?
+test "$rc" -eq 1
+reject_composite read-endpoint --model "$composite" --project model-sample --expose plant --key plant --dry-run
 test ! -e source/project_model_sample/presentation/http/read_stockposition.d
 test ! -e source/project_model_sample/presentation/http/readendpoint_stockposition.d
 cmp "$composite_port" "$work/composite-port"

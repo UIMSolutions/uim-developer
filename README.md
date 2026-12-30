@@ -109,7 +109,7 @@ After creating an opted-in project and its read adapter, run `uim generate read-
 
 ## Composite ERP identities (0.3.7a)
 
-Use `--keys plant,number,lot` for explicit ordered metadata identities and model-driven domain repository, use case, and memory persistence generation with Foundation 0.3.0. Scalar keys remain unchanged. SQLite and PostgreSQL support composite schema and persistence; composite read adapters accept a full typed identity; automatic composite endpoint registration remains unsupported. See [Composite identities](docs/architecture/composite-identities.md).
+Use `--keys plant,number,lot` for explicit ordered metadata identities and model-driven domain repository, use case, and memory persistence generation with Foundation 0.3.0. Scalar keys remain unchanged. SQLite and PostgreSQL support composite schema and persistence; composite read adapters and explicitly registered endpoints accept full typed identities. See [Composite identities](docs/architecture/composite-identities.md).
 
 ## Composite SQL persistence (0.3.7b)
 
@@ -117,4 +117,8 @@ Generate a matching `schema` and `persistence` adapter with `--model ... --datab
 
 ## Composite read adapter (0.3.7c)
 
-Use `uim generate read --model metadata/entity_stockposition.json --project inventory --expose plant --expose quantity` in an explicitly opted-in HTTP project. Pass the full assigned typed key and a request-scoped authorization policy to the generated adapter. No composite URL parser or route is registered. See [Single-record HTTP read adapter](docs/architecture/http-read-adapter.md).
+Use `uim generate read --model metadata/entity_stockposition.json --project inventory --expose plant --expose quantity` in an explicitly opted-in HTTP project. Pass the full assigned typed key and a request-scoped authorization policy to the generated adapter. The read adapter itself does not parse URLs or register routes. See [Single-record HTTP read adapter](docs/architecture/http-read-adapter.md).
+
+## Composite HTTP key codec (0.3.7d)
+
+The shared key runtime accepts `v1~0001~0~12345678-1234-1234-1234-123456789abc` as an ordered typed composite key. Generate `read-endpoint` with the same model and projection as `read`, and explicitly register a GET route ending in `/:id` with a trusted request resolver. Existing scalar-only projects keep working; a composite endpoint requires the reviewed v1-capable key module. See [HTTP key codec](docs/architecture/http-key-codec.md).

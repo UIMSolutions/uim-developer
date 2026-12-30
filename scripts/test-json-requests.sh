@@ -237,7 +237,7 @@ done
 test -f "$http/readendpoint_numericstock.d"
 test -f "$http/readendpoint_uuidstock.d"
 cmp "$http/routes.d" "$work/original-routes"
-# Composite read adapter: typed key, exact projection, no endpoint registration.
+# Composite read adapter and endpoint: typed key, exact projection, explicit registration.
 composite_fields=(--field plant:string --field number:long --field lot:UUID --field quantity:long --field secret:string)
 "$cli" generate entity CompositeStock --project request-sample "${composite_fields[@]}"
 "$cli" generate metadata CompositeStock --project request-sample "${composite_fields[@]}" --keys plant,number,lot
@@ -261,8 +261,10 @@ reject_composite_read() {
 reject_composite_read read --model "$composite_model" --project request-sample
 reject_composite_read read --model "$composite_model" --project request-sample --expose plant --key plant --dry-run
 reject_composite_read read CompositeStock --project request-sample "${composite_fields[@]}" --keys number,plant,lot --expose plant --dry-run
-reject_composite_read read-endpoint --model "$composite_model" --project request-sample --expose plant --dry-run
-reject_composite_read read-endpoint CompositeStock --project request-sample "${composite_fields[@]}" --keys plant,number,lot --expose plant
+reject_composite_read read-endpoint CompositeStock --project request-sample "${composite_fields[@]}" --keys number,plant,lot --expose plant --dry-run
+rc=0
+"$cli" generate read-endpoint --model "$composite_model" --project request-sample --expose plant || rc=$?
+test "$rc" -eq 1
 test ! -e "$http/readendpoint_compositestock.d"
 cp "$composite_port" "$work/original-composite-port"
 printf '\n// modified composite port\n' >> "$composite_port"
@@ -288,6 +290,54 @@ cmp "$work/original-composite-port" "$composite_port"
 cmp "$http/routes.d" "$work/original-routes"
 cmp "$http/httpreadendpoint.d" "$work/original-endpoint-core"
 cmp "$http/jsoncore.d" "$work/original-core"
+# Composite endpoint uses the same canonical core and key runtime without rewriting.
+composite_endpoint="$http/readendpoint_compositestock.d"
+"$cli" generate read-endpoint --model "$composite_model" --project request-sample --expose plant --expose quantity --dry-run > "$work/composite-endpoint-preview"
+"$cli" generate read-endpoint CompositeStock --project request-sample "${composite_fields[@]}" --keys plant,number,lot --expose plant --expose quantity --dry-run > "$work/composite-endpoint-manual"
+cmp "$work/composite-endpoint-preview" "$work/composite-endpoint-manual"
+grep -Fq 'registerCompositeStockReadEndpoint' "$work/composite-endpoint-preview"
+test ! -e "$composite_endpoint"
+rc=0
+"$cli" generate read-endpoint --model "$composite_model" --project request-sample --expose plant || rc=$?
+test "$rc" -eq 1
+test ! -e "$composite_endpoint"
+# Reconstruct the prior canonical scalar-only key module: compatible with
+# scalar generation, but not sufficient for a composite endpoint.
+python3 - "$http/httpkey.d" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+marker = "\n// Composite wire contract v1:"
+assert s.count(marker) == 1
+p.write_text(s.split(marker, 1)[0])
+PY
+rc=0
+"$cli" generate read-endpoint --model "$composite_model" --project request-sample --expose plant --expose quantity || rc=$?
+test "$rc" -eq 1
+test ! -e "$composite_endpoint"
+# An existing scalar endpoint may be generated from the legacy canonical
+# key module and existing canonical core without an implicit upgrade.
+rm "$endpoint"
+"$cli" generate read-endpoint --model "$model" --project request-sample --expose code --expose quantity
+cmp "$endpoint" "$work/original-endpoint"
+cp "$work/original-key-runtime" "$http/httpkey.d"
+ln -s "$work/missing-composite-endpoint" "$composite_endpoint"
+rc=0
+"$cli" generate read-endpoint --model "$composite_model" --project request-sample --expose plant --expose quantity || rc=$?
+test "$rc" -eq 1
+test -L "$composite_endpoint"
+test ! -e "$work/missing-composite-endpoint"
+rm "$composite_endpoint"
+"$cli" generate read-endpoint --model "$composite_model" --project request-sample --expose plant --expose quantity
+cp "$composite_endpoint" "$work/original-composite-endpoint"
+rc=0
+"$cli" generate read-endpoint --model "$composite_model" --project request-sample --expose plant --expose quantity || rc=$?
+test "$rc" -eq 1
+cmp "$composite_endpoint" "$work/original-composite-endpoint"
+cmp "$http/httpkey.d" "$work/original-key-runtime"
+cmp "$endpoint_core" "$work/original-endpoint-core"
+cmp "$http/routes.d" "$work/original-routes"
 # Keep the fixture route out of generated production templates.
 python3 - <<'PY'
 from pathlib import Path
@@ -302,7 +352,8 @@ s = s.replace(anchor, '    router.post("/validation-test", &validationTest);\n'
     '    router.get("/key-test/:kind/:key", &keyTest);\n'
     '    router.get("/key-test/:kind", &keyTest);\n'
     '    router.get("/key-read/:key", &readTest);\n'
-    '    installEndpointTests(router);\n' + anchor)
+    '    installEndpointTests(router);\n'
+    '    installCompositeEndpointTests(router);\n' + anchor)
 s += '''
 private void validationTest(HTTPServerRequest req, HTTPServerResponse res) {
     import project_request_sample.presentation.http.jsonrequest;
@@ -565,6 +616,64 @@ private void installEndpointTests(URLRouter router) {
         assertThrown(registerStockReadEndpoint(router, path, resolver));
     }
     registerStockReadEndpoint(router, "/endpoint-test/:id", resolver);
+}
+
+private void installCompositeEndpointTests(URLRouter router) {
+    import project_request_sample.presentation.http.readendpoint_compositestock;
+    import project_request_sample.presentation.http.httpkey : tryFormatHttpKey;
+    import project_request_sample.domain.entities.entity_compositestock : CompositeStock;
+    import project_request_sample.domain.repositories.repository_compositestock;
+    import project_request_sample.application.usecases.manage_compositestock : CompositeStockUseCases;
+    import std.uuid : UUID;
+
+    final class ScopedCompositeRepository : CompositeStockRepository {
+        string principal, mode;
+        CompositeStockIdentity expected;
+        bool permitted;
+        uint lookups;
+        this(string principal, string mode, CompositeStockIdentity expected) {
+            this.principal = principal;
+            this.mode = mode;
+            this.expected = expected;
+        }
+        CompositeStock[] list() { assert(0, "Unexpected list"); }
+        bool create(CompositeStock item) { assert(0, "Unexpected mutation"); }
+        bool update(CompositeStock item) { assert(0, "Unexpected mutation"); }
+        bool remove(CompositeStockKey key) { assert(0, "Unexpected mutation"); }
+        bool find(CompositeStockKey key, out CompositeStock item) {
+            assert(permitted && lookups == 0 && key.isAssigned && key.value == expected);
+            ++lookups;
+            if (mode == "repo-fail") throw new Exception("private repo diagnostic");
+            if (mode == "missing") return false;
+            item = CompositeStock(expected.plant, expected.number, expected.lot,
+                principal == "alice" ? 11 : 22, "private value");
+            if (mode == "wrong-plant") item.plant = "private other plant";
+            if (mode == "wrong-number") item.number = 1;
+            if (mode == "wrong-lot") item.lot = UUID("12345678-1234-1234-1234-123456789abd");
+            return true;
+        }
+    }
+
+    auto expected = CompositeStockIdentity("0001", 0, UUID("12345678-1234-1234-1234-123456789abc"));
+    string canonical;
+    assert(tryFormatHttpKey(CompositeStockKey.fromValue(expected), canonical));
+    assert(canonical == "v1~0001~0~12345678-1234-1234-1234-123456789abc");
+    CompositeStockReadResolver resolver = delegate bool(HTTPServerRequest req, out CompositeStockReadContext context) {
+        auto principal = req.headers.get("X-Test-Principal", "");
+        auto mode = req.headers.get("X-Test-Mode", "");
+        if (mode == "resolver-fail") throw new Exception("private resolver diagnostic");
+        if (principal != "alice" && principal != "bob") return false;
+        auto repo = new ScopedCompositeRepository(principal, mode, expected);
+        if (mode != "null-service") context.service = new CompositeStockUseCases(repo);
+        if (mode != "null-policy") context.authorize = (CompositeStockKey key) {
+            if (mode == "policy-fail") throw new Exception("private policy diagnostic");
+            assert(key.isAssigned);
+            repo.permitted = key.value == expected;
+            return repo.permitted;
+        };
+        return mode != "deny-resolve";
+    };
+    registerCompositeStockReadEndpoint(router, "/composite-endpoint-test/:id", resolver);
 }
 '''
 p.write_text(s)
@@ -831,4 +940,68 @@ composite_read_result alice unassigned-null 500 internal.error
 for mode in policy-fail repo-fail null-policy null-service wrong-plant wrong-number wrong-lot; do
     composite_read_result alice "$mode" 500 internal.error
 done
+curl --max-time 5 -fsS "$url/health" >/dev/null
+
+# Generated endpoint: validate decoded transport key only after trusted
+# resolver success, then authorize the complete identity before lookup.
+composite_endpoint_result() {
+    local principal="$1" mode="$2" key="$3" expected="$4" detail="$5"
+    local status
+    status=$(curl --path-as-is --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' \
+        -H "X-Test-Principal: $principal" -H "X-Test-Mode: $mode" "$url/composite-endpoint-test/$key")
+    if test "$status" != "$expected"; then
+        printf 'Composite endpoint expected %s got %s\n' "$expected" "$status" >&2
+        cat "$work/response" >&2
+        return 1
+    fi
+    if test "$expected" = 200; then
+        python3 - "$work/response" "$work/headers" "$detail" <<'PY'
+import json, sys
+from pathlib import Path
+assert json.loads(Path(sys.argv[1]).read_text()) == {"plant":"0001","quantity":sys.argv[3]}
+headers = Path(sys.argv[2]).read_text().lower().splitlines()
+assert any(h.startswith("content-type: application/json") for h in headers)
+assert "cache-control: no-store" in headers
+assert "x-content-type-options: nosniff" in headers
+PY
+    else
+        assert_problem "$expected" "$detail"
+    fi
+}
+lot=12345678-1234-1234-1234-123456789abc
+canonical="v1~0001~0~$lot"
+composite_endpoint_result alice '' "$canonical" 200 11
+composite_endpoint_result bob '' "$canonical" 200 22
+composite_endpoint_result alice '' "$canonical" 200 11
+# URLRouter's already-decoded segment is the contract, not raw URI spelling.
+composite_endpoint_result alice '' "v1%7E0001%7E0%7E$lot" 200 11
+composite_endpoint_result outsider '' "$canonical" 403 application.forbidden
+composite_endpoint_result alice deny-resolve "$canonical" 403 application.forbidden
+composite_endpoint_result outsider '' "v2~0001~0~$lot" 403 application.forbidden
+for key in "v1~1~0~$lot" "v1~0001~1~$lot" "v1~0001~0~12345678-1234-1234-1234-123456789abd"; do
+    composite_endpoint_result alice '' "$key" 403 application.forbidden
+done
+# A policy that throws if called proves invalid keys are rejected before it.
+for key in "v2~0001~0~$lot" "0001~0~$lot" "v1~0001~0" "$canonical~extra" "v1~~0~$lot" \
+    "v1~0001~01~$lot" "v1~0001~-0~$lot" "v1~0001~%2B1~$lot" "v1~0001~9223372036854775808~$lot" \
+    "v1~0001~0~12345678-1234-1234-1234-123456789ABC" "v1~a%20b~0~$lot" \
+    "v1~a%257Eb~0~$lot" "v1~$(printf '%065d' 0)~0~$lot"; do
+    composite_endpoint_result alice policy-fail "$key" 400 request.invalid_fields
+done
+for key in "v1~a%2Fb~0~$lot" "v1~a%252Fb~0~$lot" "v1~a%5Cb~0~$lot"; do
+    status=$(curl --path-as-is --max-time 10 -sS -o "$work/response" -w '%{http_code}' \
+        -H 'X-Test-Principal: alice' -H 'X-Test-Mode: policy-fail' "$url/composite-endpoint-test/$key")
+    case "$status" in 400|404) ;; *) echo "Unexpected status $status for encoded composite separator" >&2; exit 1 ;; esac
+done
+composite_endpoint_result alice missing "$canonical" 404 application.not_found
+for mode in resolver-fail null-service null-policy policy-fail repo-fail wrong-plant wrong-number wrong-lot; do
+    composite_endpoint_result alice "$mode" "$canonical" 500 internal.error
+done
+for method in POST PUT PATCH DELETE; do
+    status=$(curl --max-time 10 -sS -o "$work/response" -w '%{http_code}' -X "$method" \
+        -H 'X-Test-Principal: alice' "$url/composite-endpoint-test/$canonical")
+    case "$status" in 404|405) ;; *) echo "Unexpected status $status for composite $method" >&2; exit 1 ;; esac
+done
+status=$(curl --max-time 10 -sS -o "$work/response" -w '%{http_code}' "$url/composite-endpoint-test")
+case "$status" in 404|405) ;; *) exit 1 ;; esac
 curl --max-time 5 -fsS "$url/health" >/dev/null
