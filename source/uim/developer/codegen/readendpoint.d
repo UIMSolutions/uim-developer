@@ -141,9 +141,10 @@ CommandResult generateReadEndpoint(string[] args) {
     PlannedFile file, core, read;
     try {
         spec = parseReadAdapterArguments(args);
+        enforce(spec.keys.length == 1, "Composite identity requires a future explicit HTTP key route contract");
         // Validate and reconstruct the exact existing read adapter, including
         // explicit public field selection. No default exposure is inferred.
-        read = renderReadAdapter(spec.project, spec.model, spec.key, spec.exposed);
+        read = renderReadAdapter(spec.project, spec.model, spec.keys, spec.exposed);
         file = renderReadEndpoint(spec.project, spec.model.name);
         core = renderReadEndpointCore(spec.project);
     } catch (Exception e) {
@@ -190,4 +191,9 @@ unittest {
         "--expose", "id", "--dry-run"]).exitCode == 0);
     assert(generateReadEndpoint(["Material", "--project", "sample", "--field", "id:UUID",
         "--dry-run"]).exitCode == 2);
+}
+
+unittest {
+    assert(generateReadEndpoint(["Stock", "--project", "sample", "--field", "plant:string",
+        "--field", "number:long", "--keys", "plant,number", "--expose", "plant", "--dry-run"]).exitCode == 2);
 }

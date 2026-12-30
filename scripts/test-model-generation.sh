@@ -354,10 +354,14 @@ for database in sqlite postgres; do
     test ! -e "schema/${database}_entity_stockposition.sql"
     test ! -e "source/project_model_sample/infrastructure/persistence/${database}_stockposition.d"
 done
-for kind in read read-endpoint; do
-    reject_composite "$kind" --model "$composite" --project model-sample --expose plant
-    reject_composite "$kind" --model "$composite" --project model-sample --expose plant --dry-run
-done
+# Composite read previews are supported; this project is not opted in to HTTP request runtime.
+"$cli" generate read --model "$composite" --project model-sample --expose plant --dry-run > "$work/composite-read-preview"
+grep -Fq 'keyOfStockPosition(item) == key' "$work/composite-read-preview"
+rc=0
+"$cli" generate read --model "$composite" --project model-sample --expose plant || rc=$?
+test "$rc" -eq 1
+reject_composite read-endpoint --model "$composite" --project model-sample --expose plant
+reject_composite read-endpoint --model "$composite" --project model-sample --expose plant --dry-run
 test ! -e source/project_model_sample/presentation/http/read_stockposition.d
 test ! -e source/project_model_sample/presentation/http/readendpoint_stockposition.d
 cmp "$composite_port" "$work/composite-port"

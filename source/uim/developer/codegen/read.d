@@ -11,17 +11,15 @@ import std.exception : enforce;
 /// Generate one read-only presentation function. No default field exposure,
 /// key parsing, authentication, route registration or collection fetch.
 PlannedFile renderReadAdapter(string project, EntityModel model, string key, string[] exposedFields) {
+    return renderReadAdapter(project, model, [key], exposedFields);
+}
+
+PlannedFile renderReadAdapter(string project, EntityModel model, string[] keys, string[] exposedFields) {
     enforce(validProjectName(project), "Invalid project name");
-    validate(model);
+    validateIdentityFields(model, keys);
+    bool composite = keys.length > 1;
     enforce(exposedFields.length > 0 && exposedFields.length <= model.fields.length,
         "Explicitly select one or more public fields with --expose");
-    bool keyFound;
-    foreach (field; model.fields) {
-        if (field.name != key) continue;
-        keyFound = [DataType.string_, DataType.int_, DataType.uint_, DataType.long_,
-            DataType.ulong_, DataType.uuid].canFind(field.type);
-    }
-    enforce(keyFound, "Expected a supported repository key field");
     string[] seen;
     string encode;
     foreach (name; exposedFields) {
@@ -39,11 +37,16 @@ PlannedFile renderReadAdapter(string project, EntityModel model, string key, str
     }
     auto ns = "project_" ~ project.replace("-", "_");
     auto leaf = lower(model.name);
+    auto keyImport = composite ? ", keyOf" ~ model.name : "";
+    auto keyMatch = composite ? "keyOf" ~ model.name ~ "(item) == key" : "item." ~ keys[0] ~ " == key";
+    // A composite identifier may be unassigned. Treat that as invalid input
+    // only after the caller has provided both trusted context members.
+    auto keyGuard = composite ? "if (!key.isAssigned) failure = HttpProblemKind.invalidFields;\n            else " : "";
     auto code = (q"END
 module @NS@.presentation.http.read_@LEAF@;
 
 import @NS@.domain.entities.entity_@LEAF@ : @ENTITY@;
-import @NS@.domain.repositories.repository_@LEAF@ : @ENTITY@Key;
+import @NS@.domain.repositories.repository_@LEAF@ : @ENTITY@Key@KEY_IMPORT@;
 import @NS@.application.usecases.manage_@LEAF@ : @ENTITY@UseCases;
 import @NS@.presentation.http.jsoncore : encodeField;
 import @NS@.presentation.http.httpproblem : HttpProblemKind, writeHttpProblem;
@@ -73,11 +76,11 @@ void write@ENTITY@Read(HTTPServerResponse res, @ENTITY@UseCases service,
     string body;
     try {
         if (service !is null && authorize !is null) {
-            if (!authorize(key)) failure = HttpProblemKind.forbidden;
+            @KEY_GUARD@if (!authorize(key)) failure = HttpProblemKind.forbidden;
             else {
                 @ENTITY@ item;
                 if (!service.find(key, item)) failure = HttpProblemKind.notFound;
-                else if (item.@KEY@ == key) {
+                else if (@KEY_MATCH@) {
                     body = serializeDocument(publicDocument(item));
                     // Cap serialized output, not peak allocation. Source field
                     // sizes must also be bounded by application/repository rules.
@@ -99,7 +102,8 @@ void write@ENTITY@Read(HTTPServerResponse res, @ENTITY@UseCases service,
     res.writeBody(body, "application/json");
 }
 END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", model.name)
-    .replace("@KEY@", key).replace("@ENCODE@", encode);
+    .replace("@KEY_IMPORT@", keyImport).replace("@KEY_MATCH@", keyMatch)
+    .replace("@KEY_GUARD@", keyGuard).replace("@ENCODE@", encode);
     return PlannedFile("source/" ~ ns ~ "/presentation/http/read_" ~ leaf ~ ".d", code);
 }
 
@@ -108,7 +112,7 @@ END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", model.name
 package struct ReadAdapterSpec {
     EntityModel model;
     string project;
-    string key = "id";
+    string[] keys;
     string[] exposed;
     bool dryRun;
 }
@@ -118,6 +122,7 @@ package ReadAdapterSpec parseReadAdapterArguments(string[] args) {
     enforce(args.length, "Expected entity name");
     ReadAdapterSpec spec;
     spec.model.name = args[0];
+    spec.keys = ["id"];
     bool keySeen;
     for (size_t i = 1; i < args.length; ++i) {
         if (args[i] == "--dry-run" && !spec.dryRun) spec.dryRun = true;
@@ -125,7 +130,10 @@ package ReadAdapterSpec parseReadAdapterArguments(string[] args) {
             spec.project = args[++i];
         else if (args[i] == "--key" && !keySeen && i+1 < args.length) {
             keySeen = true;
-            spec.key = args[++i];
+            spec.keys = [args[++i]];
+        } else if (args[i] == "--keys" && !keySeen && i+1 < args.length) {
+            keySeen = true;
+            spec.keys = parseCompositeKeyFields(args[++i]);
         } else if (args[i] == "--expose" && i+1 < args.length)
             spec.exposed ~= args[++i];
         else if (args[i] == "--field" && i+1 < args.length) {
@@ -149,7 +157,7 @@ package void requireReadPrerequisites(ReadAdapterSpec spec) {
     import std.file : isSymlink, isFile, readText;
     requireJsonRequestProject();
     foreach (dependency; [renderEntity(spec.project, spec.model),
-        renderRepository(spec.project, spec.model.name, spec.key),
+        renderRepository(spec.project, spec.model.name, spec.keys),
         renderUseCase(spec.project, spec.model.name), renderJsonCore(spec.project),
         renderJsonRequest(spec.project), renderHttpProblem(spec.project)]) {
         enforce(pathEntryExists(dependency.path) && !isSymlink(dependency.path) && isFile(dependency.path)
@@ -161,14 +169,14 @@ package void requireReadPrerequisites(ReadAdapterSpec spec) {
 /// Use the same exclusive writer and canonical prerequisites as other
 /// generators. Reject custom runtimes, symlinks, and mismatched models.
 CommandResult generateReadAdapter(string[] args) {
-    enum usage = "Usage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\n";
+    enum usage = "Usage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field | --keys field,field,...] [--dry-run]\n";
     import uim.developer.codegen.writer : pathEntryExists, writeEntity;
     if (!args.length) return CommandResult(2, "", usage);
     ReadAdapterSpec spec;
     PlannedFile file;
     try {
         spec = parseReadAdapterArguments(args);
-        file = renderReadAdapter(spec.project, spec.model, spec.key, spec.exposed);
+        file = renderReadAdapter(spec.project, spec.model, spec.keys, spec.exposed);
     } catch (Exception e) {
         return CommandResult(2, "", e.msg ~ "\n" ~ usage);
     }
@@ -203,4 +211,24 @@ unittest {
         "--expose", "id", "--dry-run"]).exitCode == 0);
     assert(generateReadAdapter(["Material", "--project", "sample", "--field", "id:UUID",
         "--dry-run"]).exitCode == 2);
+}
+
+unittest {
+    import std.exception : assertThrown;
+    auto model = EntityModel("Stock", [FieldModel("plant", DataType.string_), FieldModel("number", DataType.long_),
+        FieldModel("lot", DataType.uuid), FieldModel("quantity", DataType.long_), FieldModel("secret", DataType.string_)]);
+    auto keys = ["plant", "number", "lot"];
+    auto file = renderReadAdapter("sample", model, keys, ["quantity"]);
+    assert(file.content.canFind("StockKey, keyOfStock;"));
+    assert(file.content.canFind("keyOfStock(item) == key"));
+    assert(file.content.canFind("if (!key.isAssigned) failure = HttpProblemKind.invalidFields;"));
+    assert(!file.content.canFind("encodeField(item.plant)") && !file.content.canFind("item.secret"));
+    assertThrown(renderReadAdapter("sample", model, ["number", "plant"], ["quantity"]));
+    assertThrown(renderReadAdapter("sample", model, ["plant", "missing"], ["quantity"]));
+    assert(renderReadAdapter("sample", model, ["plant"], ["quantity"]).content ==
+        renderReadAdapter("sample", model, "plant", ["quantity"]).content);
+    assert(generateReadAdapter(["Stock", "--project", "sample", "--field", "plant:string",
+        "--field", "number:long", "--keys", "plant,number", "--expose", "plant", "--dry-run"]).exitCode == 0);
+    assert(generateReadAdapter(["Stock", "--project", "sample", "--field", "plant:string",
+        "--field", "number:long", "--keys", "plant,number", "--key", "plant", "--expose", "plant", "--dry-run"]).exitCode == 2);
 }
