@@ -13,3 +13,7 @@ Before non-dry-run dependent model-mode generation, the existing entity must mat
 ## Composite identities (0.3.7a–d)
 
 Model mode preserves ordered composite identities for entity, repository, use case, JSON, memory persistence, SQLite/PostgreSQL schema and persistence, typed HTTP read adapters, and explicitly registered HTTP read endpoints using the v1 composite key codec. See [Composite identities](composite-identities.md).
+
+## OpenAPI read contract (0.3.8a)
+
+Model mode forwards the same fields, ordered identity and explicit projection to `generate openapi`, with the additional required `--route /api/entity/:id`. Preview is raw JSON for tooling, write requires the existing canonical read endpoint. See [OpenAPI generator](openapi-generator.md).

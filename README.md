@@ -122,3 +122,7 @@ Use `uim generate read --model metadata/entity_stockposition.json --project inve
 ## Composite HTTP key codec (0.3.7d)
 
 The shared key runtime accepts `v1~0001~0~12345678-1234-1234-1234-123456789abc` as an ordered typed composite key. Generate `read-endpoint` with the same model and projection as `read`, and explicitly register a GET route ending in `/:id` with a trusted request resolver. Existing scalar-only projects keep working; a composite endpoint requires the reviewed v1-capable key module. See [HTTP key codec](docs/architecture/http-key-codec.md).
+
+## OpenAPI read contracts (0.3.8a)
+
+`uim generate openapi --model metadata/entity_stockposition.json --project inventory --expose plant --expose quantity --route /api/stock/:id --dry-run` emits a pure OpenAPI 3.1 JSON preview for the planned explicitly registered GET endpoint. Omit `--dry-run` to exclusively create `docs/openapi_stockposition.json` after canonical endpoint preflight. It does not publish or register the route. See [OpenAPI generator](docs/architecture/openapi-generator.md).

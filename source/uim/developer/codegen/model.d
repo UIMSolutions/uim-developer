@@ -4,14 +4,14 @@ import uim.developer.modeling.catalog : importModelCatalog;
 import std.exception : enforce;
 import std.algorithm : canFind;
 
-enum modelUsage = "Usage: uim generate <entity|repository|usecase|schema|persistence|json|read|read-endpoint> --model <file> --project <slug> [--database backend] [--unique field ...] [--expose field ...] [--dry-run]\n";
+enum modelUsage = "Usage: uim generate <entity|repository|usecase|schema|persistence|json|read|read-endpoint|openapi> --model <file> --project <slug> [--database backend] [--unique field ...] [--expose field ...] [--route /api/entity/:id] [--dry-run]\n";
 
 /// Expand an imported catalog into existing generator arguments, without
 /// introducing a second renderer or allowing fields and keys to be overridden.
 string[] expandModelArguments(string[] args) {
     enforce(args.length >= 3 && args[1] == "--model", "Expected model file");
     auto kind = args[0];
-    enforce(["entity", "repository", "usecase", "schema", "persistence", "json", "read", "read-endpoint"].canFind(kind),
+    enforce(["entity", "repository", "usecase", "schema", "persistence", "json", "read", "read-endpoint", "openapi"].canFind(kind),
         "Unsupported model-driven generator");
     // Parse option boundaries rather than scanning option values as flags.
     string[] options;
@@ -27,7 +27,8 @@ string[] expandModelArguments(string[] args) {
         enforce(option == "--project" ||
             (option == "--database" && (kind == "schema" || kind == "persistence")) ||
             (option == "--unique" && (kind == "schema" || kind == "persistence")) ||
-            (option == "--expose" && (kind == "read" || kind == "read-endpoint")), "Unsupported option in model mode: " ~ option);
+            (option == "--expose" && (kind == "read" || kind == "read-endpoint" || kind == "openapi")) ||
+            (option == "--route" && kind == "openapi"), "Unsupported option in model mode: " ~ option);
         enforce(i + 1 < args.length && !args[i+1].startsWithOption(), "Missing option value");
         if (option == "--project") {
             enforce(!project.length, "Duplicate project option");
@@ -52,9 +53,9 @@ string[] expandModelArguments(string[] args) {
     auto imported = importModelCatalog(cast(string)data.idup);
     bool composite = imported.keys.length > 1;
     // Validate the same generated source before any dependent model-mode write.
-    // JSON, read and read-endpoint perform their own path preflight before reading the canonical entity.
+    // JSON, read, read-endpoint and openapi perform their own path preflight before reading the canonical entity.
     // Other dry runs remain independent of the current project filesystem.
-    if (!dryRun && kind != "entity" && kind != "json" && kind != "read" && kind != "read-endpoint") {
+    if (!dryRun && kind != "entity" && kind != "json" && kind != "read" && kind != "read-endpoint" && kind != "openapi") {
         import uim.developer.codegen.entity : renderEntity;
         import uim.developer.codegen.repository : renderRepository;
         import std.file : readText;
@@ -70,12 +71,12 @@ string[] expandModelArguments(string[] args) {
     }
     string[] result = [kind, imported.model.name];
     result ~= options;
-    if (kind == "read-endpoint" || kind == "read" || kind == "json" || kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
+    if (kind == "openapi" || kind == "read-endpoint" || kind == "read" || kind == "json" || kind == "entity" || kind == "schema" || (kind == "persistence" && (database == "sqlite" || database == "postgres"))) {
         import uim.developer.modeling.emf : toEmfMetadata;
         foreach (field; toEmfMetadata(imported.model, imported.keys).fields)
             result ~= ["--field", field.name ~ ":" ~ field.typeName];
     }
-    if (kind == "read-endpoint" || kind == "read" || kind == "repository" || kind == "schema" || kind == "persistence") {
+    if (kind == "openapi" || kind == "read-endpoint" || kind == "read" || kind == "repository" || kind == "schema" || kind == "persistence") {
         import std.array : join;
         result ~= composite ? ["--keys", imported.keys.join(",")] : ["--key", imported.key];
     }
@@ -115,6 +116,10 @@ unittest {
         ["read-endpoint","Material","--project","sample","--expose","quantity","--dry-run","--field","code:UUID","--field","quantity:long","--key","code"]);
     assertThrown(expandModelArguments(["read-endpoint","--model",path,"--field","id:UUID"]));
     assertThrown(expandModelArguments(["read-endpoint","--model",path,"--key","quantity"]));
+    assert(expandModelArguments(["openapi","--model",path,"--project","sample","--route","/api/material/:id","--expose","quantity","--dry-run"]) ==
+        ["openapi","Material","--project","sample","--route","/api/material/:id","--expose","quantity","--dry-run","--field","code:UUID","--field","quantity:long","--key","code"]);
+    assertThrown(expandModelArguments(["openapi","--model",path,"--key","quantity"]));
+    assertThrown(expandModelArguments(["read-endpoint","--model",path,"--route","/api/material/:id"]));
     assertThrown(expandModelArguments(["read","--model",path,"--key","quantity"]));
     assertThrown(expandModelArguments(["json","--model",path,"--expose","quantity"]));
     assertThrown(expandModelArguments(["persistence","--model",path,"--database","sqlite","--database","memory"]));

@@ -338,6 +338,97 @@ cmp "$composite_endpoint" "$work/original-composite-endpoint"
 cmp "$http/httpkey.d" "$work/original-key-runtime"
 cmp "$endpoint_core" "$work/original-endpoint-core"
 cmp "$http/routes.d" "$work/original-routes"
+# OpenAPI is a separate design artifact for exactly the canonical endpoint.
+stock_api=docs/openapi_stock.json
+composite_api=docs/openapi_compositestock.json
+"$cli" generate openapi --model "$model" --project request-sample --expose code --expose quantity --route /endpoint-test/:id --dry-run > "$work/stock-api-preview"
+"$cli" generate openapi Stock --project request-sample --field code:string --field quantity:long --field secret:string --key code --expose code --expose quantity --route /endpoint-test/:id --dry-run > "$work/stock-api-manual"
+cmp "$work/stock-api-preview" "$work/stock-api-manual"
+"$cli" generate openapi --model "$composite_model" --project request-sample --expose plant --expose quantity --route /composite-endpoint-test/:id --dry-run > "$work/composite-api-preview"
+"$cli" generate openapi CompositeStock --project request-sample "${composite_fields[@]}" --keys plant,number,lot --expose plant --expose quantity --route /composite-endpoint-test/:id --dry-run > "$work/composite-api-manual"
+cmp "$work/composite-api-preview" "$work/composite-api-manual"
+test ! -e "$stock_api"
+test ! -e "$composite_api"
+reject_openapi() {
+    local rc=0
+    "$cli" generate openapi "$@" || rc=$?
+    test "$rc" -eq 2
+    test ! -e "$stock_api"
+}
+reject_openapi --model "$model" --project request-sample --expose code
+reject_openapi --model "$model" --project request-sample --expose code --route /endpoint-test/{id} --dry-run
+reject_openapi --model "$model" --project request-sample --expose code --route /endpoint-test/:id --key quantity
+reject_openapi --model "$model" --project request-sample --expose code --route /endpoint-test/:id --route /other/:id
+reject_openapi --model "$model" --project request-sample --expose code --expose code --route /endpoint-test/:id
+reject_openapi --model "$model" --project request-sample --expose absent --route /endpoint-test/:id
+rc=0
+"$cli" generate openapi --model "$model" --project request-sample --expose secret --route /endpoint-test/:id || rc=$?
+test "$rc" -eq 1
+test ! -e "$stock_api"
+# Refuse modified, absent and symlinked prerequisites and destination.
+printf '\n// modified endpoint\n' >> "$endpoint"
+rc=0
+"$cli" generate openapi --model "$model" --project request-sample --expose code --expose quantity --route /endpoint-test/:id || rc=$?
+test "$rc" -eq 1
+test ! -e "$stock_api"
+cp "$work/original-endpoint" "$endpoint"
+mv "$endpoint" "$work/endpoint-backup"
+rc=0
+"$cli" generate openapi --model "$model" --project request-sample --expose code --expose quantity --route /endpoint-test/:id || rc=$?
+test "$rc" -eq 1
+test ! -e "$stock_api"
+ln -s "$work/endpoint-backup" "$endpoint"
+rc=0
+"$cli" generate openapi --model "$model" --project request-sample --expose code --expose quantity --route /endpoint-test/:id || rc=$?
+test "$rc" -eq 1
+test ! -e "$stock_api"
+rm "$endpoint"
+mv "$work/endpoint-backup" "$endpoint"
+ln -s "$work/absent-openapi" "$stock_api"
+rc=0
+"$cli" generate openapi --model "$model" --project request-sample --expose code --expose quantity --route /endpoint-test/:id || rc=$?
+test "$rc" -eq 1
+test -L "$stock_api"
+test ! -e "$work/absent-openapi"
+rm "$stock_api"
+"$cli" generate openapi --model "$model" --project request-sample --expose code --expose quantity --route /endpoint-test/:id
+"$cli" generate openapi --model "$composite_model" --project request-sample --expose plant --expose quantity --route /composite-endpoint-test/:id
+cmp "$work/stock-api-preview" "$stock_api"
+cmp "$work/composite-api-preview" "$composite_api"
+rc=0
+"$cli" generate openapi --model "$model" --project request-sample --expose code --expose quantity --route /other/:id || rc=$?
+test "$rc" -eq 1
+cmp "$work/stock-api-preview" "$stock_api"
+cmp "$endpoint" "$work/original-endpoint"
+cmp "$composite_endpoint" "$work/original-composite-endpoint"
+cmp "$endpoint_core" "$work/original-endpoint-core"
+cmp "$http/routes.d" "$work/original-routes"
+python3 - "$stock_api" "$composite_api" <<'PY'
+import json, re, sys
+from pathlib import Path
+for filename, route, fields, key in [
+    (sys.argv[1], "/endpoint-test/{id}", {"code", "quantity"}, "000123"),
+    (sys.argv[2], "/composite-endpoint-test/{id}", {"plant", "quantity"}, "v1~0001~0~12345678-1234-1234-1234-123456789abc")
+]:
+    doc = json.loads(Path(filename).read_text())
+    assert doc["openapi"] == "3.1.0"
+    assert set(doc["paths"]) == {route}
+    assert set(doc["paths"][route]) == {"get"}
+    op = doc["paths"][route]["get"]
+    assert op["x-uim-requires-trusted-resolver"] is True
+    assert "security" not in op and "securitySchemes" not in doc and "servers" not in doc
+    assert "requestBody" not in op
+    param, = op["parameters"]
+    assert param["name"] == "id" and param["in"] == "path" and param["required"]
+    assert param["schema"]["type"] == "string" and re.fullmatch(param["schema"]["pattern"], key)
+    assert not re.fullmatch(param["schema"]["pattern"], key + "\n")
+    assert set(op["responses"]) == {"200", "400", "403", "404", "500"}
+    schema = op["responses"]["200"]["content"]["application/json"]["schema"]
+    assert set(schema["required"]) == set(schema["properties"]) == fields
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["quantity"]["type"] == "string"
+    assert "secret" not in Path(filename).read_text()
+PY
 # Keep the fixture route out of generated production templates.
 python3 - <<'PY'
 from pathlib import Path
@@ -860,6 +951,37 @@ test "$status" = 400
 assert_problem 400 request.invalid_fields
 curl --max-time 5 -fsS "$url/health" >/dev/null
 
+# Cross-check the documented status, media type, exact response projection,
+# constants and security headers against the running generated endpoint.
+assert_openapi_response() {
+    python3 - "$1" "$2" "$3" "$work/response" "$work/headers" <<'PY'
+import json, re, sys
+from pathlib import Path
+doc, route, status, body, raw_headers = sys.argv[1:]
+operation = json.loads(Path(doc).read_text())["paths"][route]["get"]
+response = operation["responses"][status]
+media, content = next(iter(response["content"].items()))
+headers = dict(line.lower().split(": ", 1) for line in Path(raw_headers).read_text().splitlines() if ": " in line)
+assert headers["content-type"].split(";")[0] == media
+for name, header in response["headers"].items():
+    assert headers[name.lower()] == header["schema"]["const"]
+schema = content["schema"]
+actual = json.loads(Path(body).read_text())
+assert isinstance(actual, dict)
+assert set(actual) == set(schema["required"]) == set(schema["properties"])
+for name, rule in schema["properties"].items():
+    value = actual[name]
+    if "const" in rule:
+        assert value == rule["const"], (name, value, rule)
+    elif rule["type"] == "string":
+        assert isinstance(value, str), (name, value)
+        if "pattern" in rule:
+            assert re.fullmatch(rule["pattern"], value)
+        if "maxLength" in rule:
+            assert len(value) <= rule["maxLength"]
+PY
+}
+
 endpoint_result() {
     local principal="$1" mode="$2" key="$3" expected="$4" detail="$5"
     local status
@@ -879,6 +1001,7 @@ PY
     else
         assert_problem "$expected" "$detail"
     fi
+    assert_openapi_response "$stock_api" '/endpoint-test/{id}' "$expected"
 }
 # Same business key, distinct request-scoped test principals and repositories.
 endpoint_result alice '' 000123 200 11
@@ -967,6 +1090,7 @@ PY
     else
         assert_problem "$expected" "$detail"
     fi
+    assert_openapi_response "$composite_api" '/composite-endpoint-test/{id}' "$expected"
 }
 lot=12345678-1234-1234-1234-123456789abc
 canonical="v1~0001~0~$lot"
