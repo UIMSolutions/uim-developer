@@ -41,7 +41,7 @@ Authenticate the caller and parse/validate the route key before calling this fun
 
 Responses use `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. The output is serialized before response headers are committed. The 1 MiB response cap checks the serialized result, not peak memory; domain and repository rules still need to bound individual field sizes. Transport write failures propagate and a committed response must not be retried. Exceptions are not reflected in the body; production observability must be designed separately.
 
-The adapter preserves the typed single key currently supported by the generated repository (string, UUID, signed or unsigned integer); composite identities require a future explicit repository contract. It does not expose a list endpoint, parse an HTTP request body, or register routes. Mutation generation remains blocked pending the strict parser contract tracked in [Foundation #96](https://github.com/UIMSolutions/uim-foundation/issues/96) and [Developer #47](https://github.com/UIMSolutions/uim-developer/issues/47).
+The adapter preserves the typed key supported by the generated repository, including ordered composite identities since 0.3.7c (see below). It does not expose a list endpoint, parse an HTTP request body, or register routes. Mutation generation remains blocked pending the strict parser contract tracked in [Foundation #96](https://github.com/UIMSolutions/uim-foundation/issues/96). The original downstream boundary is recorded in [Developer #47](https://github.com/UIMSolutions/uim-developer/issues/47).
 
 CI exercises dry runs, invalid projections, forbidden model overrides, modified runtime and dangling target rejection, no overwrite/no automatic registration, compilation for numeric and UUID keys, and real loopback HTTP success/error cases using a test-only scoped policy/repository seam. Both DMD and LDC run these tests without removing existing regressions.
 
@@ -49,3 +49,13 @@ CI exercises dry runs, invalid projections, forbidden model overrides, modified 
 For typed route parameters, use the optional [HTTP key codec](http-key-codec.md) before invoking the read adapter. Its conservative single-segment text grammar is explicit; custom business key formats require a reviewed transport adapter. Mapping a failed parse to `HttpProblemKind.invalidFields` preserves the existing 400 contract without modifying the read adapter.
 
 For explicit registration with a trusted per-request context resolver, see the [Read endpoint generator](http-read-endpoint.md). It composes this adapter and the key codec without altering the existing generated file or its projection.
+
+## Composite identities (0.3.7c)
+
+Use `--model` with an ordered composite EMF catalog or `--keys plant,number,lot` in explicit manual mode. The same canonical entity, port, use case, JSON core, request and problem runtime prerequisites and public field allowlist apply. No new dependency beyond the already opted-in Foundation JSON 0.3.0 runtime.
+
+- The policy receives the entire assigned Foundation `TypedIdentifier`, not a first-component fallback or joined string. The application must authenticate the caller, validate every component and scope the repository before calling.
+- An unassigned composite identifier with both trusted context members present produces HTTP 400 `request.invalid_fields` without calling policy or repository. A missing policy or service remains generic HTTP 500, even for an unassigned key.
+- An assigned key is authorized before lookup. The result is checked against the complete key using the generated domain `keyOf<Entity>(item)` function. A mismatch in any component produces the existing generic 500, with no record fields or diagnostic exposed. Only explicitly selected fields appear in successful responses; key fields are not implicitly public.
+- Scalar generated output remains unchanged. `read-endpoint` rejects composite identities (including dry runs); the scalar URL key codec is not a composite transport contract. Route design, authentication, and input parsing remain explicit application responsibilities. Mutation generation remains blocked by Foundation #96.
+- Integration tests exercise actual loopback responses, distinct synthetic caller scopes, unassigned keys, authorization ordering, mismatches in each text/numeric/UUID component, projection and error headers, and no route registration under DMD and LDC.

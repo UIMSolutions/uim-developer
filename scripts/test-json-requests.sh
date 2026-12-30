@@ -237,6 +237,57 @@ done
 test -f "$http/readendpoint_numericstock.d"
 test -f "$http/readendpoint_uuidstock.d"
 cmp "$http/routes.d" "$work/original-routes"
+# Composite read adapter: typed key, exact projection, no endpoint registration.
+composite_fields=(--field plant:string --field number:long --field lot:UUID --field quantity:long --field secret:string)
+"$cli" generate entity CompositeStock --project request-sample "${composite_fields[@]}"
+"$cli" generate metadata CompositeStock --project request-sample "${composite_fields[@]}" --keys plant,number,lot
+composite_model=metadata/entity_compositestock.json
+composite_read="$http/read_compositestock.d"
+composite_port=source/project_request_sample/domain/repositories/repository_compositestock.d
+"$cli" generate repository --model "$composite_model" --project request-sample
+"$cli" generate usecase --model "$composite_model" --project request-sample
+"$cli" generate read --model "$composite_model" --project request-sample --expose plant --expose quantity --dry-run > "$work/composite-preview"
+"$cli" generate read CompositeStock --project request-sample "${composite_fields[@]}" --keys plant,number,lot --expose plant --expose quantity --dry-run > "$work/composite-manual"
+cmp "$work/composite-preview" "$work/composite-manual"
+grep -Fq 'keyOfCompositeStock(item) == key' "$work/composite-preview"
+if grep -Eq 'encodeField\(item\.(secret|lot|number)\)' "$work/composite-preview"; then exit 1; fi
+test ! -e "$composite_read"
+reject_composite_read() {
+    local rc=0
+    "$cli" generate "$@" || rc=$?
+    test "$rc" -eq 2
+    test ! -e "$composite_read"
+}
+reject_composite_read read --model "$composite_model" --project request-sample
+reject_composite_read read --model "$composite_model" --project request-sample --expose plant --key plant --dry-run
+reject_composite_read read CompositeStock --project request-sample "${composite_fields[@]}" --keys number,plant,lot --expose plant --dry-run
+reject_composite_read read-endpoint --model "$composite_model" --project request-sample --expose plant --dry-run
+reject_composite_read read-endpoint CompositeStock --project request-sample "${composite_fields[@]}" --keys plant,number,lot --expose plant
+test ! -e "$http/readendpoint_compositestock.d"
+cp "$composite_port" "$work/original-composite-port"
+printf '\n// modified composite port\n' >> "$composite_port"
+rc=0
+"$cli" generate read --model "$composite_model" --project request-sample --expose plant || rc=$?
+test "$rc" -eq 1
+test ! -e "$composite_read"
+cp "$work/original-composite-port" "$composite_port"
+ln -s "$work/missing-composite-read" "$composite_read"
+rc=0
+"$cli" generate read --model "$composite_model" --project request-sample --expose plant || rc=$?
+test "$rc" -eq 1
+test -L "$composite_read"
+test ! -e "$work/missing-composite-read"
+rm "$composite_read"
+"$cli" generate read --model "$composite_model" --project request-sample --expose plant --expose quantity
+cp "$composite_read" "$work/original-composite-read"
+rc=0
+"$cli" generate read --model "$composite_model" --project request-sample --expose secret || rc=$?
+test "$rc" -eq 1
+cmp "$work/original-composite-read" "$composite_read"
+cmp "$work/original-composite-port" "$composite_port"
+cmp "$http/routes.d" "$work/original-routes"
+cmp "$http/httpreadendpoint.d" "$work/original-endpoint-core"
+cmp "$http/jsoncore.d" "$work/original-core"
 # Keep the fixture route out of generated production templates.
 python3 - <<'PY'
 from pathlib import Path
@@ -247,6 +298,7 @@ assert s.count(anchor) == 1
 s = s.replace(anchor, '    router.post("/validation-test", &validationTest);\n'
     '    router.get("/problem-test/:kind", &applicationProblemTest);\n'
     '    router.get("/read-test/:mode", &readTest);\n'
+    '    router.get("/composite-read-test/:mode", &compositeReadTest);\n'
     '    router.get("/key-test/:kind/:key", &keyTest);\n'
     '    router.get("/key-test/:kind", &keyTest);\n'
     '    router.get("/key-read/:key", &readTest);\n'
@@ -354,6 +406,77 @@ private void readTest(HTTPServerRequest req, HTTPServerResponse res) {
     if (mode == "denied" || mode == "null-policy" || mode == "null-service" || mode == "policy-fail")
         assert(repo.lookups == 0);
     else assert(repo.lookups == 1);
+}
+
+// Test-only adapter seam: fixed already-parsed key and synthetic request scope.
+// No client-controlled key parser or production authentication is introduced.
+private void compositeReadTest(HTTPServerRequest req, HTTPServerResponse res) {
+    import project_request_sample.presentation.http.read_compositestock;
+    import project_request_sample.presentation.http.httpproblem;
+    import project_request_sample.domain.entities.entity_compositestock : CompositeStock;
+    import project_request_sample.domain.repositories.repository_compositestock;
+    import project_request_sample.application.usecases.manage_compositestock : CompositeStockUseCases;
+    import std.uuid : UUID;
+
+    final class CompositeReadRepository : CompositeStockRepository {
+        string mode, scopeName;
+        CompositeStockIdentity expected;
+        bool permitted;
+        uint lookups;
+        this(string mode, string scopeName, CompositeStockIdentity expected) {
+            this.mode = mode;
+            this.scopeName = scopeName;
+            this.expected = expected;
+        }
+        CompositeStock[] list() { assert(0, "Unexpected list"); }
+        bool create(CompositeStock item) { assert(0, "Unexpected mutation"); }
+        bool update(CompositeStock item) { assert(0, "Unexpected mutation"); }
+        bool remove(CompositeStockKey key) { assert(0, "Unexpected mutation"); }
+        bool find(CompositeStockKey key, out CompositeStock item) {
+            assert(permitted && lookups == 0 && key.isAssigned && key.value == expected, "Lookup before permission or with wrong key");
+            ++lookups;
+            if (mode == "repo-fail") throw new Exception("private repo diagnostic");
+            if (mode == "missing") return false;
+            auto parts = key.value;
+            item = CompositeStock(parts.plant, parts.number, parts.lot, scopeName == "alice" ? long.max : 22, "private value");
+            if (mode == "wrong-plant") item.plant = "private other plant";
+            if (mode == "wrong-number") item.number = 1;
+            if (mode == "wrong-lot") item.lot = UUID("12345678-1234-1234-1234-123456789abd");
+            return true;
+        }
+    }
+
+    auto mode = req.params.get("mode", "");
+    auto principal = req.headers.get("X-Test-Principal", "");
+    if (principal != "alice" && principal != "bob") {
+        writeHttpProblem(res, HttpProblemKind.forbidden);
+        return;
+    }
+    auto lot = UUID("12345678-1234-1234-1234-123456789abc");
+    auto expected = CompositeStockIdentity("0001", 0, lot);
+    auto key = mode == "unassigned" || mode == "unassigned-null" ? CompositeStockKey.init : CompositeStockKey.fromValue(expected);
+    auto repo = new CompositeReadRepository(mode, principal, expected);
+    auto service = new CompositeStockUseCases(repo);
+    uint policyCalls;
+    CompositeStockReadPolicy policy = (CompositeStockKey requested) {
+        ++policyCalls;
+        assert(requested == key && requested.isAssigned);
+        auto parts = requested.value;
+        assert(parts.plant == "0001" && parts.number == 0 && parts.lot == lot);
+        if (mode == "policy-fail") throw new Exception("private policy diagnostic");
+        repo.permitted = mode != "denied";
+        return repo.permitted;
+    };
+    if (mode == "null-policy" || mode == "unassigned-null") policy = null;
+    if (mode == "null-service") service = null;
+    writeCompositeStockRead(res, service, key, policy);
+    if (mode == "unassigned" || mode == "unassigned-null" || mode == "null-service" || mode == "null-policy") {
+        assert(policyCalls == 0 && repo.lookups == 0);
+    } else if (mode == "denied" || mode == "policy-fail") {
+        assert(policyCalls == 1 && repo.lookups == 0);
+    } else {
+        assert(policyCalls == 1 && repo.lookups == 1);
+    }
 }
 
 // Test only: exercise the exact decoded parameter supplied by URLRouter.
@@ -675,4 +798,37 @@ for method in POST PUT PATCH DELETE; do
 done
 status=$(curl --max-time 10 -sS -o "$work/response" -w '%{http_code}' "$url/endpoint-test")
 case "$status" in 404|405) ;; *) exit 1 ;; esac
+curl --max-time 5 -fsS "$url/health" >/dev/null
+
+composite_read_result() {
+    local principal="$1" mode="$2" expected="$3" detail="$4"
+    local status
+    status=$(curl --max-time 10 -sS -D "$work/headers" -o "$work/response" -w '%{http_code}' \
+        -H "X-Test-Principal: $principal" "$url/composite-read-test/$mode")
+    test "$status" = "$expected"
+    if test "$expected" = 200; then
+        python3 - "$work/response" "$work/headers" "$detail" <<'PY'
+import json, sys
+from pathlib import Path
+assert json.loads(Path(sys.argv[1]).read_text()) == {"plant":"0001","quantity":sys.argv[3]}
+headers = Path(sys.argv[2]).read_text().lower().splitlines()
+assert any(h.startswith("content-type: application/json") for h in headers)
+assert "cache-control: no-store" in headers
+assert "x-content-type-options: nosniff" in headers
+PY
+    else
+        assert_problem "$expected" "$detail"
+    fi
+}
+composite_read_result alice ok 200 9223372036854775807
+composite_read_result bob ok 200 22
+composite_read_result alice ok 200 9223372036854775807
+composite_read_result outsider ok 403 application.forbidden
+composite_read_result alice denied 403 application.forbidden
+composite_read_result alice missing 404 application.not_found
+composite_read_result alice unassigned 400 request.invalid_fields
+composite_read_result alice unassigned-null 500 internal.error
+for mode in policy-fail repo-fail null-policy null-service wrong-plant wrong-number wrong-lot; do
+    composite_read_result alice "$mode" 500 internal.error
+done
 curl --max-time 5 -fsS "$url/health" >/dev/null

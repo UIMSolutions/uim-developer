@@ -1,6 +1,6 @@
-# Composite identities (Phases 0.3.7a–b)
+# Composite identities (Phases 0.3.7a–c)
 
-An ERP record may identify a stock position by plant, numeric material number and lot UUID together. This increment supports **ordered, typed composite identities** in the existing Foundation EMF catalog, domain repository, instance-local memory adapter, and SQLite/PostgreSQL adapters. It does not change scalar keys or require HTTP dependencies.
+An ERP record may identify a stock position by plant, numeric material number and lot UUID together. This increment supports **ordered, typed composite identities** in the existing Foundation EMF catalog, domain repository, instance-local memory adapter, SQLite/PostgreSQL adapters, and opt-in typed HTTP read adapter. Scalar keys are unchanged; the domain and persistence generators do not require HTTP dependencies.
 
 ## Use
 
@@ -23,10 +23,10 @@ dub test
 - Key extraction preserves text (including leading zeros), zero and UUID values without adding component-level business rules. Domain validation remains the application's responsibility. Unassigned identifiers do not identify a stored record. The memory adapter uses Foundation's key value semantics and instance-local storage. The existing use case uses the same typed port.
 - The generator never edits the project's manifest. A write of a composite repository or persistence adapter requires exact Foundation core 0.3.0 or existing Foundation JSON 0.3.0 (which depends on core); preview requires no dependency. In a project already opted in via JSON, omit the `printf` step.
 - Manual generation uses the same `--keys plant,number,lot` for repository, schema and persistence; use model mode to validate fields against canonical entity source before writing. Manual field existence/types/order are compile-time checked, not inferred by parsing D.
-- Single-record HTTP read and endpoint generation still reject composite model catalogs, even in dry runs. Explicit composite options are not accepted by those scalar HTTP generators. The JSON entity codec itself is unchanged and treats fields as fields, not as a transport key format. No routing, authentication, authorization or mutation changes.
+- Single-record HTTP read adapters now support ordered composite identities (0.3.7c). The automatic endpoint generator still rejects composite catalogs and options, even in dry runs. The JSON entity codec itself is unchanged and treats fields as fields, not as a transport key format. No routing, authentication or mutation changes. The typed read adapter requires an explicit authorization policy.
 - Developer's own dependency upgrade is handled independently by PR #44. This increment reuses the already published Foundation APIs and does not add Framework to the generated domain.
 
-CI runs the existing model-generated integration suite for LDC and DMD, including an actual Foundation 0.3.0 consumer, text/number/UUID distinction, CRUD by composite key, duplicate/malformed key rejection, matching canonical prerequisites, and rejection of unsupported SQL field types and HTTP generation.
+CI runs the existing model-generated integration suite for LDC and DMD, including an actual Foundation 0.3.0 consumer, text/number/UUID distinction, CRUD by composite key, duplicate/malformed key rejection, matching canonical prerequisites, and rejection of unsupported SQL field types and composite endpoint registration.
 
 ## SQL persistence (0.3.7b)
 
@@ -45,3 +45,7 @@ For PostgreSQL, use `postgres` in both commands. Apply the reviewed schema expli
 - The existing shared codecs retain their restrictions: SQLite rejects `ulong` and adapters reject unsupported `SysTime` fields; PostgreSQL supports `ulong` via its existing numeric codec. The application's validation, scope/authorization and transaction boundaries remain its responsibility.
 - The adapter requires the same canonical repository, entity and schema, including the complete key and unique fields. Existing or symlinked outputs are not overwritten. Use `--dry-run` to preview without writes. Manual `--keys` supports the same ordered field list.
 - CI exercises the same generated repository tests on both real database engines with LDC and DMD, including distinct text/numeric/UUID components, numeric boundaries, bound quoted text, duplicate primary and unique constraints, missing/unassigned keys, reopening, key-only updates and tampered prerequisites.
+
+## HTTP read adapter (0.3.7c)
+
+For an opted-in HTTP project with a canonical generated entity, repository, use case, JSON core and problem/request runtime, generate `read` using the composite catalog and explicit `--expose` fields. The generated writer rejects unassigned keys before policy/lookup and compares the entire returned key against the authorized key. No route registration or composite URL encoding/parsing is implemented. See [Read adapter contract](http-read-adapter.md).
