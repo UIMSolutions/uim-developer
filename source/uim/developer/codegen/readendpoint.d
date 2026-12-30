@@ -132,7 +132,7 @@ END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", entity);
 }
 
 CommandResult generateReadEndpoint(string[] args) {
-    enum usage = "Usage: uim generate read-endpoint <Name> --project <slug> --field name:type ... --expose field ... [--key field] [--dry-run]\n";
+    enum usage = "Usage: uim generate read-endpoint <Name> --project <slug> --field name:type ... --expose field ... [--key field | --keys field,field,...] [--dry-run]\n";
     import uim.developer.codegen.writer : pathEntryExists, writeEntity;
     import uim.developer.codegen.key : renderHttpKey;
     import std.file : isSymlink, isFile, readText;
@@ -141,7 +141,6 @@ CommandResult generateReadEndpoint(string[] args) {
     PlannedFile file, core, read;
     try {
         spec = parseReadAdapterArguments(args);
-        enforce(spec.keys.length == 1, "Composite identity requires a future explicit HTTP key route contract");
         // Validate and reconstruct the exact existing read adapter, including
         // explicit public field selection. No default exposure is inferred.
         read = renderReadAdapter(spec.project, spec.model, spec.keys, spec.exposed);
@@ -152,17 +151,24 @@ CommandResult generateReadEndpoint(string[] args) {
     }
     if (spec.dryRun)
         return CommandResult(0, "Requires matching canonical read adapter, projection and HTTP key runtime\n"
+            ~ (spec.keys.length > 1 ? "Composite keys require the v1 composite-capable httpkey.d runtime\n" : "")
             ~ core.path ~ " (create or reuse)\n\n" ~ core.content ~ "\n"
             ~ file.path ~ " (create)\n\n" ~ file.content, "");
     try {
         enforce(!pathEntryExists(file.path), "Read endpoint already exists: " ~ file.path);
         bool reuseCore = pathEntryExists(core.path);
         requireReadPrerequisites(spec);
-        foreach (dependency; [read, renderHttpKey(spec.project)]) {
-            enforce(pathEntryExists(dependency.path) && !isSymlink(dependency.path) && isFile(dependency.path)
-                && readText(dependency.path) == dependency.content,
-                "Missing or noncanonical prerequisite: " ~ dependency.path);
-        }
+        enforce(pathEntryExists(read.path) && !isSymlink(read.path) && isFile(read.path)
+            && readText(read.path) == read.content, "Missing or noncanonical prerequisite: " ~ read.path);
+        auto keyRuntime = renderHttpKey(spec.project);
+        enforce(pathEntryExists(keyRuntime.path) && !isSymlink(keyRuntime.path) && isFile(keyRuntime.path),
+            "Missing or noncanonical prerequisite: " ~ keyRuntime.path);
+        auto keySource = readText(keyRuntime.path);
+        // Existing scalar-only projects remain compatible without rewriting
+        // their shared module. Composite routes need an explicit reviewed upgrade.
+        enforce(keySource == keyRuntime.content ||
+            (spec.keys.length == 1 && keySource == renderHttpKey(spec.project, false).content),
+            "Missing or noncanonical HTTP key runtime; composite keys require v1: " ~ keyRuntime.path);
         if (reuseCore)
             enforce(!isSymlink(core.path) && isFile(core.path) && readText(core.path) == core.content,
                 "Endpoint runtime differs from canonical version");
@@ -195,5 +201,7 @@ unittest {
 
 unittest {
     assert(generateReadEndpoint(["Stock", "--project", "sample", "--field", "plant:string",
-        "--field", "number:long", "--keys", "plant,number", "--expose", "plant", "--dry-run"]).exitCode == 2);
+        "--field", "number:long", "--keys", "number,plant", "--expose", "plant", "--dry-run"]).exitCode == 2);
+    assert(generateReadEndpoint(["Stock", "--project", "sample", "--field", "plant:string",
+        "--field", "number:long", "--keys", "plant,number", "--expose", "plant", "--dry-run"]).exitCode == 0);
 }
