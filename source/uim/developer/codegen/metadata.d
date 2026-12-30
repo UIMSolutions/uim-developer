@@ -27,7 +27,19 @@ PlannedFile renderMetadata(string project, EntityModel model, string[] keys) {
 }
 
 CommandResult generateMetadata(string[] args) {
-    if (!args.length) return CommandResult(2, "", metadataUsage);
+    return processModel(args, false, metadataUsage);
+}
+
+/// A model preview never enters the project writer, even without --dry-run.
+CommandResult modelCommand(string[] args) {
+    enum usage = "Usage: uim model preview <Name> --project <slug> --field name:type ... [--key field | --keys field,field,...] [--format both|d|json]\n";
+    if (!args.length || args[0] != "preview") return CommandResult(2, "", usage);
+    return processModel(args[1 .. $], true, usage);
+}
+
+private CommandResult processModel(string[] args, bool preview, string usage) {
+    if (!args.length) return CommandResult(2, "", usage);
+    string format;
     EntityModel model;
     model.name = args[0];
     string project;
@@ -36,7 +48,10 @@ CommandResult generateMetadata(string[] args) {
     PlannedFile file;
     try {
         for (size_t i = 1; i < args.length; ++i) {
-            if (args[i] == "--dry-run" && !dryRun) dryRun = true;
+            if (preview && args[i] == "--format" && i + 1 < args.length && !format.length) {
+                format = args[++i];
+                enforce(format == "both" || format == "d" || format == "json", "Unknown preview format");
+            } else if (!preview && args[i] == "--dry-run" && !dryRun) dryRun = true;
             else if (args[i] == "--project" && !project.length && i + 1 < args.length)
                 project = args[++i];
             else if (args[i] == "--key" && !keySeen && i + 1 < args.length) {
@@ -52,8 +67,15 @@ CommandResult generateMetadata(string[] args) {
             } else throw new Exception("Unknown, duplicate or incomplete option");
         }
         file = renderMetadata(project, model, keys);
+        if (preview) {
+            auto entity = renderEntity(project, model);
+            if (format == "d") return CommandResult(0, entity.content, "");
+            if (format == "json") return CommandResult(0, file.content, "");
+            return CommandResult(0, entity.path ~ "\n\n" ~ entity.content ~ "\n" ~
+                file.path ~ "\n\n" ~ file.content, "");
+        }
     } catch (Exception e) {
-        return CommandResult(2, "", e.msg ~ "\n" ~ metadataUsage);
+        return CommandResult(2, "", e.msg ~ "\n" ~ usage);
     }
     if (dryRun) return CommandResult(0, file.path ~ "\n\n" ~ file.content, "");
     try {
