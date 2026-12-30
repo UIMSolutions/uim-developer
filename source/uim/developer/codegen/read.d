@@ -8,20 +8,13 @@ import std.algorithm : canFind;
 import std.array : replace;
 import std.exception : enforce;
 
-/// Generate one read-only presentation function. No default field exposure,
-/// key parsing, authentication, route registration or collection fetch.
-PlannedFile renderReadAdapter(string project, EntityModel model, string key, string[] exposedFields) {
-    return renderReadAdapter(project, model, [key], exposedFields);
-}
-
-PlannedFile renderReadAdapter(string project, EntityModel model, string[] keys, string[] exposedFields) {
-    enforce(validProjectName(project), "Invalid project name");
+/// Ordered allowlist shared by generated code and API documents.
+package FieldModel[] publicReadFields(EntityModel model, string[] keys, string[] exposedFields) {
     validateIdentityFields(model, keys);
-    bool composite = keys.length > 1;
     enforce(exposedFields.length > 0 && exposedFields.length <= model.fields.length,
         "Explicitly select one or more public fields with --expose");
     string[] seen;
-    string encode;
+    FieldModel[] result;
     foreach (name; exposedFields) {
         enforce(!seen.canFind(name), "Duplicate exposed field: " ~ name);
         seen ~= name;
@@ -30,11 +23,27 @@ PlannedFile renderReadAdapter(string project, EntityModel model, string[] keys, 
             if (field.name != name) continue;
             enforce(field.type != DataType.dateTime, "SysTime JSON contract not yet supported");
             found = true;
-            encode ~= "    result[\"" ~ name ~ "\"] = encodeField(item." ~ name ~ ");\n";
+            result ~= field;
             break;
         }
         enforce(found, "Unknown exposed field: " ~ name);
     }
+    return result;
+}
+
+/// Generate one read-only presentation function. No default field exposure,
+/// key parsing, authentication, route registration or collection fetch.
+PlannedFile renderReadAdapter(string project, EntityModel model, string key, string[] exposedFields) {
+    return renderReadAdapter(project, model, [key], exposedFields);
+}
+
+PlannedFile renderReadAdapter(string project, EntityModel model, string[] keys, string[] exposedFields) {
+    enforce(validProjectName(project), "Invalid project name");
+    auto fields = publicReadFields(model, keys, exposedFields);
+    bool composite = keys.length > 1;
+    string encode;
+    foreach (field; fields)
+        encode ~= "    result[\"" ~ field.name ~ "\"] = encodeField(item." ~ field.name ~ ");\n";
     auto ns = "project_" ~ project.replace("-", "_");
     auto leaf = lower(model.name);
     auto keyImport = composite ? ", keyOf" ~ model.name : "";
@@ -114,10 +123,11 @@ package struct ReadAdapterSpec {
     string project;
     string[] keys;
     string[] exposed;
+    string route;
     bool dryRun;
 }
 
-package ReadAdapterSpec parseReadAdapterArguments(string[] args) {
+package ReadAdapterSpec parseReadAdapterArguments(string[] args, bool allowRoute = false) {
     import std.string : split;
     enforce(args.length, "Expected entity name");
     ReadAdapterSpec spec;
@@ -128,6 +138,10 @@ package ReadAdapterSpec parseReadAdapterArguments(string[] args) {
         if (args[i] == "--dry-run" && !spec.dryRun) spec.dryRun = true;
         else if (args[i] == "--project" && !spec.project.length && i+1 < args.length)
             spec.project = args[++i];
+        else if (allowRoute && args[i] == "--route" && !spec.route.length && i+1 < args.length) {
+            spec.route = args[++i];
+            enforce(spec.route.length, "Empty route");
+        }
         else if (args[i] == "--key" && !keySeen && i+1 < args.length) {
             keySeen = true;
             spec.keys = [args[++i]];

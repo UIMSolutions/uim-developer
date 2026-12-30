@@ -5,6 +5,20 @@ import uim.developer.scaffolding.plan : PlannedFile, validProjectName;
 import std.array : replace;
 import std.exception : enforce;
 
+/// Public error contract shared by generated runtime and read API documents.
+package struct ReadProblemSpec {
+    string kind;
+    int status;
+    string title;
+    string code;
+}
+package enum readProblemSpecs = [
+    ReadProblemSpec("invalidFields", 400, "Bad Request", "request.invalid_fields"),
+    ReadProblemSpec("forbidden", 403, "Forbidden", "application.forbidden"),
+    ReadProblemSpec("notFound", 404, "Not Found", "application.not_found"),
+    ReadProblemSpec("internalError", 500, "Internal Server Error", "internal.error")
+];
+
 /// Generates a deliberately small, allowlisted HTTP presentation adapter.
 PlannedFile renderHttpProblem(string project) {
     enforce(validProjectName(project), "Invalid project name");
@@ -43,17 +57,17 @@ private struct ProblemSpec {
 
 private ProblemSpec describe(HttpProblemKind kind) {
     final switch (kind) {
-        case HttpProblemKind.internalError: return ProblemSpec(500, "Internal Server Error", "internal.error");
+        @READ_PROBLEM_internalError@
         case HttpProblemKind.unsupportedMediaType: return ProblemSpec(415, "Unsupported Media Type", "request.unsupported_media_type");
         case HttpProblemKind.requestTooLarge: return ProblemSpec(413, "Content Too Large", "request.too_large");
         case HttpProblemKind.invalidFraming: return ProblemSpec(400, "Bad Request", "request.invalid_framing");
         case HttpProblemKind.bodyReadFailed: return ProblemSpec(400, "Bad Request", "request.body_read_failed");
         case HttpProblemKind.invalidJson: return ProblemSpec(400, "Bad Request", "request.invalid_json");
-        case HttpProblemKind.invalidFields: return ProblemSpec(400, "Bad Request", "request.invalid_fields");
+        @READ_PROBLEM_invalidFields@
         case HttpProblemKind.validation: return ProblemSpec(422, "Unprocessable Content", "application.validation");
-        case HttpProblemKind.notFound: return ProblemSpec(404, "Not Found", "application.not_found");
+        @READ_PROBLEM_notFound@
         case HttpProblemKind.conflict: return ProblemSpec(409, "Conflict", "application.conflict");
-        case HttpProblemKind.forbidden: return ProblemSpec(403, "Forbidden", "application.forbidden");
+        @READ_PROBLEM_forbidden@
         case HttpProblemKind.unavailable: return ProblemSpec(503, "Service Unavailable", "application.unavailable");
     }
 }
@@ -153,6 +167,11 @@ unittest {
     assert(!writeJsonRequestProblem(null, JsonRequestStatus.ok));
 }
 END").replace("@NS@", ns);
+    import std.conv : to;
+    foreach (problem; readProblemSpecs)
+        code = code.replace("@READ_PROBLEM_" ~ problem.kind ~ "@",
+            "case HttpProblemKind." ~ problem.kind ~ ": return ProblemSpec(" ~ problem.status.to!string
+            ~ ", \"" ~ problem.title ~ "\", \"" ~ problem.code ~ "\");");
     return PlannedFile("source/" ~ ns ~ "/presentation/http/httpproblem.d", code);
 }
 

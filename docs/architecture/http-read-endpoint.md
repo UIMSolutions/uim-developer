@@ -70,3 +70,7 @@ Use the same model and ordered projection for `generate read` and `generate read
 ```
 
 A trusted resolver must provide the scoped service and policy for the full Foundation typed key. Resolve before parsing; validate all components before object authorization; authorize before lookup; verify the entire returned key. No route activates automatically. Existing scalar bindings and shared endpoint core remain unchanged. Mutation generation remains blocked.
+
+## OpenAPI design contract (0.3.8a)
+
+After generating the canonical endpoint, use [the OpenAPI generator](openapi-generator.md) to document the same projection, typed path key and actual response contract. Route and security configuration remain explicit application responsibilities; documentation generation does not inspect deployed routes.

@@ -9,6 +9,13 @@ import uim.foundation.strings.lower : lower;
 import std.array : replace;
 import std.exception : enforce;
 
+// The generator and generated runtime share exactly the same route grammar.
+import uim.foundation.core.datatypes.identifiers.helper : isValidId;
+import std.string : split;
+private enum readPathValidator = "/// Static path segments and exactly one terminal :id placeholder.\n/// No wildcards, extra variables, percent escapes, dot segments or empty parts.\nprivate bool validReadPath(string path) {\n    if (!path.length || path.length > 512) return false;\n    auto parts = path.split(\"/\");\n    if (parts.length < 3 || parts[0] != \"\" || parts[$-1] != \":id\") return false;\n    foreach (segment; parts[1 .. $-1])\n        if (!isValidId(segment)) return false;\n    return true;\n}";
+mixin(readPathValidator);
+package bool isReadRoute(string path) { return validReadPath(path); }
+
 /// Shared once per project; all generated bindings use this composition.
 PlannedFile renderReadEndpointCore(string project) {
     enforce(validProjectName(project), "Invalid project name");
@@ -37,16 +44,7 @@ struct ReadEndpointContext(Service, Key) {
 alias ReadEndpointResolver(Service, Key) =
     bool delegate(HTTPServerRequest, out ReadEndpointContext!(Service, Key));
 
-/// Static path segments and exactly one terminal :id placeholder.
-/// No wildcards, extra variables, percent escapes, dot segments or empty parts.
-private bool validReadPath(string path) {
-    if (!path.length || path.length > 512) return false;
-    auto parts = path.split("/");
-    if (parts.length < 3 || parts[0] != "" || parts[$-1] != ":id") return false;
-    foreach (segment; parts[1 .. $-1])
-        if (!isValidId(segment)) return false;
-    return true;
-}
+@PATH_VALIDATOR@
 
 /// Explicitly register GET only (URLRouter may provide HEAD fallback).
 /// Caller owns route conflict detection and the trusted resolver.
@@ -99,7 +97,7 @@ unittest {
         assert(!validReadPath(path));
     }
 }
-END").replace("@NS@", ns);
+END").replace("@NS@", ns).replace("@PATH_VALIDATOR@", readPathValidator);
     return PlannedFile("source/" ~ ns ~ "/presentation/http/httpreadendpoint.d", code);
 }
 
@@ -131,10 +129,37 @@ END").replace("@NS@", ns).replace("@LEAF@", leaf).replace("@ENTITY@", entity);
     return PlannedFile("source/" ~ ns ~ "/presentation/http/readendpoint_" ~ leaf ~ ".d", code);
 }
 
+/// Shared preflight for endpoint generation and its documentation.
+package void requireReadEndpointInputs(ReadAdapterSpec spec, PlannedFile read) {
+    import uim.developer.codegen.writer : pathEntryExists;
+    import uim.developer.codegen.key : renderHttpKey;
+    import std.file : isSymlink, isFile, readText;
+    requireReadPrerequisites(spec);
+    enforce(pathEntryExists(read.path) && !isSymlink(read.path) && isFile(read.path)
+        && readText(read.path) == read.content, "Missing or noncanonical prerequisite: " ~ read.path);
+    auto keyRuntime = renderHttpKey(spec.project);
+    enforce(pathEntryExists(keyRuntime.path) && !isSymlink(keyRuntime.path) && isFile(keyRuntime.path),
+        "Missing or noncanonical prerequisite: " ~ keyRuntime.path);
+    auto keySource = readText(keyRuntime.path);
+    // Existing scalar-only projects remain compatible without rewriting
+    // their shared module. Composite routes need an explicit reviewed upgrade.
+    enforce(keySource == keyRuntime.content ||
+        (spec.keys.length == 1 && keySource == renderHttpKey(spec.project, false).content),
+        "Missing or noncanonical HTTP key runtime; composite keys require v1: " ~ keyRuntime.path);
+}
+
+package void requireExistingReadEndpoint(ReadAdapterSpec spec) {
+    import uim.developer.codegen.writer : pathEntryExists;
+    import std.file : isSymlink, isFile, readText;
+    requireReadEndpointInputs(spec, renderReadAdapter(spec.project, spec.model, spec.keys, spec.exposed));
+    foreach (file; [renderReadEndpointCore(spec.project), renderReadEndpoint(spec.project, spec.model.name)])
+        enforce(pathEntryExists(file.path) && !isSymlink(file.path) && isFile(file.path)
+            && readText(file.path) == file.content, "Missing or noncanonical prerequisite: " ~ file.path);
+}
+
 CommandResult generateReadEndpoint(string[] args) {
     enum usage = "Usage: uim generate read-endpoint <Name> --project <slug> --field name:type ... --expose field ... [--key field | --keys field,field,...] [--dry-run]\n";
     import uim.developer.codegen.writer : pathEntryExists, writeEntity;
-    import uim.developer.codegen.key : renderHttpKey;
     import std.file : isSymlink, isFile, readText;
     if (!args.length) return CommandResult(2, "", usage);
     ReadAdapterSpec spec;
@@ -157,18 +182,7 @@ CommandResult generateReadEndpoint(string[] args) {
     try {
         enforce(!pathEntryExists(file.path), "Read endpoint already exists: " ~ file.path);
         bool reuseCore = pathEntryExists(core.path);
-        requireReadPrerequisites(spec);
-        enforce(pathEntryExists(read.path) && !isSymlink(read.path) && isFile(read.path)
-            && readText(read.path) == read.content, "Missing or noncanonical prerequisite: " ~ read.path);
-        auto keyRuntime = renderHttpKey(spec.project);
-        enforce(pathEntryExists(keyRuntime.path) && !isSymlink(keyRuntime.path) && isFile(keyRuntime.path),
-            "Missing or noncanonical prerequisite: " ~ keyRuntime.path);
-        auto keySource = readText(keyRuntime.path);
-        // Existing scalar-only projects remain compatible without rewriting
-        // their shared module. Composite routes need an explicit reviewed upgrade.
-        enforce(keySource == keyRuntime.content ||
-            (spec.keys.length == 1 && keySource == renderHttpKey(spec.project, false).content),
-            "Missing or noncanonical HTTP key runtime; composite keys require v1: " ~ keyRuntime.path);
+        requireReadEndpointInputs(spec, read);
         if (reuseCore)
             enforce(!isSymlink(core.path) && isFile(core.path) && readText(core.path) == core.content,
                 "Endpoint runtime differs from canonical version");
