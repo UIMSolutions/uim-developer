@@ -36,6 +36,7 @@ CommandResult doctor(string[] args) {
         report ~= "DUB: " ~ (dub ? "found" : "missing") ~ "\n";
         report ~= "LDC: " ~ (ldc ? "found" : "missing") ~ "\n";
         report ~= "DMD: " ~ (dmd ? "found" : "missing") ~ "\n";
+        report ~= "dfmt (optional): " ~ (available("dfmt") ? "found" : "missing") ~ "\n";
         return CommandResult(dub && (ldc || dmd) ? 0 : 1, report, "");
     } else {
         return CommandResult(1, "", "Doctor currently supports POSIX only\n");
