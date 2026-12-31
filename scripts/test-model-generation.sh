@@ -2,6 +2,7 @@
 set -euo pipefail
 cli="$(realpath "${1:?CLI path required}")"
 compiler="${2:?Compiler required}"
+bash "$(dirname "$0")/test-model-edit.sh" "$cli"
 contract="$(realpath "$(dirname "$0")/repository_contract.d")"
 request_tests="$(realpath "$(dirname "$0")/test-json-requests.sh")"
 legacy_codec="$(realpath "$(dirname "$0")/fixtures/json_legacy.d")"
