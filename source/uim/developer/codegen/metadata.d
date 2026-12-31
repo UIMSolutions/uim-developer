@@ -33,8 +33,41 @@ CommandResult generateMetadata(string[] args) {
 /// A model preview never enters the project writer, even without --dry-run.
 CommandResult modelCommand(string[] args) {
     enum usage = "Usage: uim model preview <Name> --project <slug> --field name:type ... [--key field | --keys field,field,...] [--format both|d|json]\n";
+    if (args.length && args[0] == "edit") return editModel(args[1 .. $]);
     if (!args.length || args[0] != "preview") return CommandResult(2, "", usage);
     return processModel(args[1 .. $], true, usage);
+}
+
+/// Apply one change to an imported entity. Never write the source catalog.
+private CommandResult editModel(string[] args) {
+    import uim.developer.codegen.model : readModelFile;
+    import uim.developer.modeling.catalog : importModelCatalog;
+    import std.algorithm : canFind, countUntil;
+    enum usage = "Usage: uim model edit --model <file> --add name:type | --remove name\n";
+    if (args.length != 4 || args[0] != "--model" ||
+        (args[2] != "--add" && args[2] != "--remove")) return CommandResult(2, "", usage);
+    try {
+        auto source = readModelFile(args[1]);
+        auto fields = source.model.fields;
+        auto spec = args[3].split(":");
+        enforce(spec.length && spec[0].length, "Missing field name");
+        auto index = fields.countUntil!(field => field.name == spec[0]);
+        if (args[2] == "--add") {
+            enforce(spec.length == 2 && index < 0, "Expected a new field name:type");
+            fields ~= FieldModel(spec[0], parseDataType(spec[1]));
+        } else {
+            enforce(spec.length == 1 && index >= 0, "Expected an existing field name");
+            enforce(!source.keys.canFind(spec[0]), "Cannot remove an identity field");
+            fields = fields[0 .. index] ~ fields[index + 1 .. $];
+        }
+        source.model.fields = fields;
+        auto output = renderMetadata("preview", source.model, source.keys).content;
+        // Apply the same import limits and canonicalization as downstream generators.
+        enforce(importModelCatalog(output) == source, "Model edit failed round trip");
+        return CommandResult(0, output, "");
+    } catch (Exception e) {
+        return CommandResult(2, "", e.msg ~ "\n" ~ usage);
+    }
 }
 
 private CommandResult processModel(string[] args, bool preview, string usage) {

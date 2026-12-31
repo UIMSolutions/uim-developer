@@ -47,7 +47,7 @@ CommandRegistry defaultRegistry() {
     registry.register(Command("version", "Show tool version", &showVersion));
     registry.register(Command("doctor", "Inspect local development tools", &doctor));
     registry.register(Command("new", "Generate a local D project", &newProject));
-    registry.register(Command("model", "Preview D entities and JSON metadata with model preview", &modelCommand));
+    registry.register(Command("model", "Preview entities or edit catalog fields with model preview and model edit", &modelCommand));
     registry.register(Command("generate", "Generate domain code in an existing project", &generateCode));
     registry.register(Command("mosa", "Inspect MOSA component manifests", &mosaCommand));
     return registry;

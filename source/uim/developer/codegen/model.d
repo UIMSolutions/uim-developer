@@ -1,8 +1,21 @@
 module uim.developer.codegen.model;
 
-import uim.developer.modeling.catalog : importModelCatalog;
+import uim.developer.modeling.catalog : ImportedModel, importModelCatalog;
 import std.exception : enforce;
 import std.algorithm : canFind;
+
+ImportedModel readModelFile(string path) {
+    import std.file : isFile, isSymlink, exists;
+    import std.stdio : File;
+    enforce(exists(path) && isFile(path) && !isSymlink(path), "Expected regular non-symlink model file");
+    // Bound the actual read, including files that grow after opening.
+    auto file = File(path, "rb");
+    enum limit = 1_048_576;
+    auto bytes = new ubyte[limit + 1];
+    auto data = file.rawRead(bytes);
+    enforce(data.length <= limit, "Model catalog exceeds 1 MiB");
+    return importModelCatalog(cast(string)data.idup);
+}
 
 enum modelUsage = "Usage: uim generate <entity|repository|usecase|schema|persistence|json|read|read-endpoint|openapi> --model <file> --project <slug> [--database backend] [--unique field ...] [--expose field ...] [--route /api/entity/:id] [--dry-run]\n";
 
@@ -41,16 +54,7 @@ string[] expandModelArguments(string[] args) {
         options ~= [option, args[++i]];
     }
     import std.file : isFile, isSymlink, exists;
-    import std.stdio : File;
-    auto path = args[2];
-    enforce(exists(path) && isFile(path) && !isSymlink(path), "Expected regular non-symlink model file");
-    // Bound the actual read, including files that grow after opening.
-    auto file = File(path, "rb");
-    enum limit = 1_048_576;
-    auto bytes = new ubyte[limit + 1];
-    auto data = file.rawRead(bytes);
-    enforce(data.length <= limit, "Model catalog exceeds 1 MiB");
-    auto imported = importModelCatalog(cast(string)data.idup);
+    auto imported = readModelFile(args[2]);
     bool composite = imported.keys.length > 1;
     // Validate the same generated source before any dependent model-mode write.
     // JSON, read, read-endpoint and openapi perform their own path preflight before reading the canonical entity.

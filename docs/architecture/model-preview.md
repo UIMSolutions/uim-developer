@@ -37,3 +37,22 @@ uim generate metadata Vehicle --project fleet --field id:long --field plate:stri
 
 This implements the modeling use case of app-modeller in UIM Developer.
 It provides no web editor or runtime route.
+
+## Edit fields in a catalog
+
+The offline editor accepts one canonical single-entity catalog and prints
+a revised catalog to standard output. Review the result in a separate
+file. Redirecting to the input path would truncate it in the shell.
+
+```sh
+uim model preview Vehicle --project fleet --field id:long --format json > original.json
+uim model edit --model original.json --add plate:string > added.json
+uim model edit --model added.json --remove plate > restored.json
+cmp original.json restored.json
+```
+
+Each call appends one new field or removes an existing non-key field.
+Remaining fields and identity components keep their order. The same
+regular-file, size and metadata checks apply as for model-driven generation.
+Invalid edits exit with status 2 and empty standard output. The command
+does not change project code, stored records or database schemas.
