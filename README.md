@@ -126,3 +126,16 @@ The shared key runtime accepts `v1~0001~0~12345678-1234-1234-1234-123456789abc` 
 ## OpenAPI read contracts (0.3.8a)
 
 `uim generate openapi --model metadata/entity_stockposition.json --project inventory --expose plant --expose quantity --route /api/stock/:id --dry-run` emits a pure OpenAPI 3.1 JSON preview for the planned explicitly registered GET endpoint. Omit `--dry-run` to exclusively create `docs/openapi_stockposition.json` after canonical endpoint preflight. It does not publish or register the route. See [OpenAPI generator](docs/architecture/openapi-generator.md).
+
+### D source tools
+
+`uim doctor` reports optional dfmt availability without launching it.
+The `uim.developer.toolchain` module consolidates the compile and format
+use cases from [uim-infrastructure](https://github.com/UIMSolutions/uim-infrastructure/tree/559581a8478a9d75052933589238490d9789b9ba).
+The compiler accepts debug (default) or release. The formatter accepts
+default or check. An omitted name becomes snippet.d. Supply an ASCII
+basename ending in .d without paths or options.
+
+Applications inject a SourceGateway. The module ships no runner or HTTP
+endpoint. Treat submitted D source as executable content, including during
+compilation. Use an isolated worker with explicit resource and access limits.
