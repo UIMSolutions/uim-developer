@@ -85,6 +85,7 @@ import project_composite_sample.infrastructure.persistence.sqlitecore;
 import project_composite_sample.infrastructure.persistence.sqlite_compositestock;
 import project_composite_sample.infrastructure.persistence.sqlite_compositekeyonly;
 import std.file : readText;
+enum usingSQLite = true;
 void initializeCompositeDatabase() {
     auto c = new Connection("composite.sqlite3");
     scope(exit) c.close();
@@ -101,6 +102,7 @@ else
 module project_composite_sample.infrastructure.persistence.composite_backend;
 import project_composite_sample.infrastructure.persistence.postgres_compositestock;
 import project_composite_sample.infrastructure.persistence.postgres_compositekeyonly;
+enum usingSQLite = false;
 void initializeCompositeDatabase() {}
 auto stockRepository() { return new PostgresCompositeStockRepository; }
 auto keyOnlyRepository() { return new PostgresCompositeKeyOnlyRepository; }
@@ -129,12 +131,25 @@ unittest {
     auto e = CompositeStock("O'Brien; --", "e", long.max, first, 7);
     auto key = keyOfCompositeStock(a);
     CompositeStock found;
+    static if (usingSQLite) {
+        long low, high;
+        double mean;
+        assert(repo.count() == 0 && !repo.has(key) && !repo.has(CompositeStockKey.init));
+        assert(!repo.summarize_quantity(low, high, mean));
+    }
     assert(!service.find(CompositeStockKey.init, found));
     assert(!repo.remove(CompositeStockKey.init));
     assert(!repo.update(a) && !repo.remove(key));
     foreach (item; [a,b,c,d,e])
         assert(service.create(item) == CompositeStockChangeResult.success);
     assert(repo.list().length == 5);
+    static if (usingSQLite) {
+        assert(repo.count() == 5 && repo.has(keyOfCompositeStock(e)));
+        assert(repo.summarize_quantity(low, high, mean));
+        assert(low == 3 && high == 7 && mean == 5.0);
+        assert(repo.summarize_number(low, high, mean));
+        assert(low == long.min && high == long.max);
+    }
     auto duplicateKey = a;
     duplicateKey.label = "different";
     assert(!repo.create(duplicateKey));
@@ -155,6 +170,10 @@ unittest {
         assert(reopened.find(keyOfCompositeStock(item), found) && found == item);
     assert(service.remove(key) == CompositeStockChangeResult.success);
     assert(!reopened.find(key, found));
+    static if (usingSQLite) {
+        assert(!reopened.has(key) && reopened.has(keyOfCompositeStock(b)));
+        assert(reopened.count() == 4);
+    }
     assert(!repo.remove(key) && !repo.update(a));
     foreach (item; [b,c,d,e]) {
         assert(reopened.find(keyOfCompositeStock(item), found) && found == item);
