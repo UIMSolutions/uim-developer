@@ -131,6 +131,10 @@ The shared key runtime accepts `v1~0001~0~12345678-1234-1234-1234-123456789abc` 
 
 Generate one project design contract with `uim generate openapi-bundle --project inventory --endpoint metadata/entity_material.json --route /api/materials/:id --expose code --endpoint metadata/entity_stockposition.json --route /api/stock/:id --expose plant --dry-run`. Without preview, all endpoints must exist canonically before creating `docs/openapi.json`. The bundle shares problem components, keeps success projections separate, and rejects duplicate routes and entity names. See [OpenAPI generator](docs/architecture/openapi-generator.md).
 
+## Offline API contract verification (0.3.8c)
+
+Use `uim openapi verify docs/openapi.json` and `uim openapi compare baseline.json docs/openapi.json` for deterministic JSON reports and CI gates. This is strict verification of generated read contracts, not a general OpenAPI validator or security/deployment attestation. See [the supported profile and exit codes](docs/architecture/openapi-generator.md#offline-verification-and-compatibility-038c).
+
 ### D source tools
 
 `uim doctor` reports optional dfmt availability without launching it.

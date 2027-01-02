@@ -544,6 +544,82 @@ for filename in sys.argv[2:]:
         assert op["responses"][status] == {"$ref": "#/components/responses/Problem"+status}
     assert op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].startswith("#/components/schemas/Read")
 PY
+
+# Offline verification of the same contracts used by the live request checks.
+"$cli" openapi verify "$stock_api" > "$work/verify-stock"
+"$cli" openapi verify "$bundle_api" > "$work/verify-bundle"
+"$cli" openapi compare "$stock_api" "$bundle_api" > "$work/compare-added"
+"$cli" openapi compare "$bundle_api" "$work/bundle-reverse" > "$work/compare-identical"
+rc=0
+"$cli" openapi compare "$bundle_api" "$stock_api" > "$work/compare-removed" || rc=$?
+test "$rc" -eq 1
+"$cli" generate openapi --model "$model" --project request-sample --expose code --route /endpoint-test/:id --dry-run > "$work/narrow-projection"
+rc=0
+"$cli" openapi compare "$stock_api" "$work/narrow-projection" > "$work/compare-projection" || rc=$?
+test "$rc" -eq 1
+python3 - "$work" "$bundle_api" <<'PY'
+import json, sys
+from pathlib import Path
+w = Path(sys.argv[1])
+def report(name):
+    return json.loads((w / name).read_text())
+assert report("verify-stock") == {"profile":"uim-read-openapi-0.1","valid":True,"operations":1,"issues":[]}
+assert report("verify-bundle")["operations"] == 2
+assert report("compare-added")["changes"] == [
+    {"path":"/composite-endpoint-test/{id}","code":"route_added","incompatible":False}]
+assert report("compare-identical")["compatible"] and not report("compare-identical")["changes"]
+assert report("compare-removed")["changes"] == [
+    {"path":"/composite-endpoint-test/{id}","code":"route_removed","incompatible":True}]
+assert report("compare-projection")["changes"] == [
+    {"path":"/endpoint-test/{id}","code":"projection_changed","incompatible":True}]
+raw = Path(sys.argv[2]).read_text()
+mutations = {
+    "duplicate": raw.replace('"openapi":', '"openapi":"3.1.0","openapi":', 1),
+    "remote": raw.replace("#/components/schemas/ReadStock", "https://example.invalid/schema"),
+    "cycle": raw.replace("#/components/schemas/Problem400", "#/components/responses/Problem400"),
+    "auth": raw.replace('"x-uim-requires-trusted-resolver":true', '"x-uim-requires-trusted-resolver":false', 1),
+    "pretty": json.dumps(json.loads(raw), indent=2),
+    "deep": "[" * 33 + "0" + "]" * 33,
+    "malformed": '{"bad":',
+}
+for name, text in mutations.items():
+    assert text != raw
+    (w / ("invalid-" + name)).write_text(text)
+with (w / "invalid-large").open("wb") as f:
+    f.truncate(8*1024*1024+1)
+PY
+ln -s "$(realpath "$bundle_api")" "$work/invalid-symlink"
+for case_name in duplicate remote cycle auth pretty deep malformed large symlink missing; do
+    rc=0
+    "$cli" openapi verify "$work/invalid-$case_name" > "$work/invalid-report" || rc=$?
+    test "$rc" -eq 2
+    python3 - "$work/invalid-report" "$case_name" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert not doc["valid"] and doc["operations"] == 0
+assert len(doc["issues"]) == 1 and doc["issues"][0]["input"] == "document"
+expected = {
+    "duplicate": ("noncanonical_json", "invalid_json"),
+    "remote": ("unsupported_profile",), "cycle": ("unsupported_profile",),
+    "auth": ("unsupported_profile",), "pretty": ("noncanonical_json",),
+    "deep": ("invalid_json",), "malformed": ("invalid_json",),
+    "large": ("input_limit",), "symlink": ("input_unreadable",), "missing": ("input_unreadable",)
+}
+assert doc["issues"][0]["code"] in expected[sys.argv[2]], doc
+PY
+done
+rc=0
+"$cli" openapi compare "$stock_api" "$work/invalid-remote" > "$work/compare-invalid" || rc=$?
+test "$rc" -eq 2
+python3 - "$work/compare-invalid" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert not doc["valid"] and doc["compatible"] is None and doc["changes"] == []
+assert doc["issues"] == [{"input":"candidate","code":"unsupported_profile"}]
+PY
+cmp "$work/bundle-preview" "$bundle_api"
+cmp "$work/stock-api-preview" "$stock_api"
+
 # Keep the fixture route out of generated production templates.
 python3 - <<'PY'
 from pathlib import Path
