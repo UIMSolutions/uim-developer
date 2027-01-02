@@ -720,16 +720,41 @@ unittest {
     auto changes = parseDocument(compareReport(one,altered).output)["changes"].array;
     assert(changes.length == 2 && changes[0]["code"].str == "path_key_changed" &&
         changes[1]["code"].str == "projection_changed");
-    foreach (bad; [single.replace("\"openapi\":", "\"openapi\":\"3.1.0\",\"openapi\":"),
-        single.replace("\"openapi\":\"3.1.0\"", "\"openapi\":\"3.0.0\""),
-        single.replace("\"x-uim-requires-trusted-resolver\":true", "\"x-uim-requires-trusted-resolver\":false"),
-        bundle.replace("#/components/schemas/ReadStock", "https://example.invalid/schema"),
-        bundle.replace("#/components/responses/Problem400", "#/components/responses/Problem403"),
-        bundle.replace("#/components/schemas/ReadStock", "#/components/schemas/Absent"),
-        single.replace("\"get\":", "\"post\":"), single.replace("\"no-store\"", "\"public\""),
-        single.replace("\"required\":true", "\"required\":false"), "{}"]) {
+    JSONValue[string] mutations;
+    auto wrongVersion = parseDocument(single);
+    wrongVersion["openapi"] = JSONValue("3.0.0");
+    mutations["version"] = wrongVersion;
+    auto wrongResolver = parseDocument(single);
+    wrongResolver["paths"]["/api/stock/{id}"]["get"]["x-uim-requires-trusted-resolver"] = JSONValue(false);
+    mutations["resolver"] = wrongResolver;
+    foreach (target; ["https://example.invalid/schema", "#/components/schemas/Absent",
+        "#/components/responses/Problem400"]) {
+        auto wrongRef = parseDocument(bundle);
+        wrongRef["paths"]["/api/stock/{id}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"] = JSONValue(target);
+        mutations[target] = wrongRef;
+    }
+    auto wrongStatus = parseDocument(bundle);
+    wrongStatus["paths"]["/api/stock/{id}"]["get"]["responses"]["400"]["$ref"] =
+        JSONValue("#/components/responses/Problem403");
+    mutations["status"] = wrongStatus;
+    auto wrongMethod = parseDocument(single);
+    auto entry = wrongMethod["paths"]["/api/stock/{id}"];
+    wrongMethod["paths"]["/api/stock/{id}"] = JSONValue(["post": entry["get"]]);
+    mutations["method"] = wrongMethod;
+    auto wrongHeader = parseDocument(single);
+    wrongHeader["paths"]["/api/stock/{id}"]["get"]["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"] = JSONValue("public");
+    mutations["header"] = wrongHeader;
+    auto wrongParam = parseDocument(single);
+    wrongParam["paths"]["/api/stock/{id}"]["get"]["parameters"][0]["required"] = JSONValue(false);
+    mutations["parameter"] = wrongParam;
+    auto duplicateKey = single.replace("\"openapi\":", "\"openapi\":\"3.1.0\",\"openapi\":");
+    assert(duplicateKey != single && inspectDocument(duplicateKey).errorCode.length);
+    assert(inspectDocument("{}").errorCode.length);
+    foreach (label, mutation; mutations) {
+        auto bad = serializeDocument(mutation);
+        assert(bad != single.strip && bad != bundle.strip, label);
         auto invalid = inspectDocument(bad);
-        assert(invalid.errorCode.length && verifyReport(invalid).exitCode == 2);
+        assert(invalid.errorCode.length && verifyReport(invalid).exitCode == 2, label);
         auto comparison = compareReport(one,invalid);
         assert(comparison.exitCode == 2 && parseDocument(comparison.output)["compatible"].type == JSONType.null_);
     }

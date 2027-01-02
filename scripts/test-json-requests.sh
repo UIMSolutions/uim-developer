@@ -573,10 +573,16 @@ assert report("compare-removed")["changes"] == [
 assert report("compare-projection")["changes"] == [
     {"path":"/endpoint-test/{id}","code":"projection_changed","incompatible":True}]
 raw = Path(sys.argv[2]).read_text()
+# Preserve the generator's slash escaping (Phobos may escape slash).
+def ref(old, new):
+    for spelling in (old, old.replace("/", r"\/")):
+        if spelling in raw:
+            return raw.replace(spelling, new if spelling == old else new.replace("/", r"\/"), 1)
+    raise AssertionError("reference not found: " + old)
 mutations = {
     "duplicate": raw.replace('"openapi":', '"openapi":"3.1.0","openapi":', 1),
-    "remote": raw.replace("#/components/schemas/ReadStock", "https://example.invalid/schema"),
-    "cycle": raw.replace("#/components/schemas/Problem400", "#/components/responses/Problem400"),
+    "remote": ref("#/components/schemas/ReadStock", "https://example.invalid/schema"),
+    "cycle": ref("#/components/schemas/Problem400", "#/components/responses/Problem400"),
     "auth": raw.replace('"x-uim-requires-trusted-resolver":true', '"x-uim-requires-trusted-resolver":false', 1),
     "pretty": json.dumps(json.loads(raw), indent=2),
     "deep": "[" * 33 + "0" + "]" * 33,
