@@ -429,6 +429,121 @@ for filename, route, fields, key in [
     assert schema["properties"]["quantity"]["type"] == "string"
     assert "secret" not in Path(filename).read_text()
 PY
+# Project bundle: explicit groups, conflict rejection, independent projections,
+# shared error components, canonical preflight and exclusive document writes.
+bundle_api=docs/openapi.json
+stock_group=(--endpoint "$model" --route /endpoint-test/:id --expose code --expose quantity)
+composite_group=(--endpoint "$composite_model" --route /composite-endpoint-test/:id --expose plant --expose quantity)
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" "${composite_group[@]}" --dry-run > "$work/bundle-preview"
+"$cli" generate openapi-bundle --project request-sample "${composite_group[@]}" "${stock_group[@]}" --dry-run > "$work/bundle-reverse"
+cmp "$work/bundle-preview" "$work/bundle-reverse"
+test ! -e "$bundle_api"
+reject_bundle() {
+    local rc=0
+    "$cli" generate openapi-bundle --project request-sample "$@" || rc=$?
+    test "$rc" -eq 2
+    test ! -e "$bundle_api"
+}
+reject_bundle --dry-run
+reject_bundle --route /endpoint-test/:id "${stock_group[@]}"
+reject_bundle "${stock_group[@]}" --project other
+reject_bundle "${stock_group[@]}" --key code
+reject_bundle "${stock_group[@]}" --expose code
+reject_bundle "${stock_group[@]}" --route /other/:id
+reject_bundle "${stock_group[@]}" --endpoint "$composite_model" --route /endpoint-test/:id --expose plant
+reject_bundle "${stock_group[@]}" --endpoint "$composite_model" --route /ENDPOINT-TEST/:id --expose plant
+reject_bundle "${stock_group[@]}" --endpoint "$model" --route /other/:id --expose code
+reject_bundle "${stock_group[@]}" --endpoint "$composite_model" --route /other/:id
+reject_bundle "${stock_group[@]}" --endpoint "$composite_model" --route /other/:id --expose absent
+reject_bundle "${stock_group[@]}" --endpoint "$composite_model" --route /other/{id} --expose plant
+reject_bundle "${stock_group[@]}" --endpoint "$stock_api" --route /other/:id --expose code
+ln -s "$(realpath "$composite_model")" "$work/symlink-catalog"
+reject_bundle "${stock_group[@]}" --endpoint "$work/symlink-catalog" --route /other/:id --expose plant
+# A valid design preview is not permission to publish mismatched projections.
+rc=0
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" --endpoint "$composite_model" --route /composite-endpoint-test/:id --expose secret || rc=$?
+test "$rc" -eq 1
+test ! -e "$bundle_api"
+# Reject the whole bundle even when only the last endpoint is absent or altered.
+mv "$composite_endpoint" "$work/composite-endpoint-backup"
+rc=0
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" "${composite_group[@]}" || rc=$?
+test "$rc" -eq 1
+test ! -e "$bundle_api"
+ln -s "$work/composite-endpoint-backup" "$composite_endpoint"
+rc=0
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" "${composite_group[@]}" || rc=$?
+test "$rc" -eq 1
+test ! -e "$bundle_api"
+rm "$composite_endpoint"
+mv "$work/composite-endpoint-backup" "$composite_endpoint"
+printf '\n// modified endpoint\n' >> "$composite_endpoint"
+rc=0
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" "${composite_group[@]}" || rc=$?
+test "$rc" -eq 1
+test ! -e "$bundle_api"
+cp "$work/original-composite-endpoint" "$composite_endpoint"
+ln -s "$work/absent-bundle" "$bundle_api"
+rc=0
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" "${composite_group[@]}" || rc=$?
+test "$rc" -eq 1
+test -L "$bundle_api"
+test ! -e "$work/absent-bundle"
+rm "$bundle_api"
+# The generator reads models and canonical D modules, never the existing
+# individual OpenAPI documents. They need not be present.
+mv "$stock_api" "$work/stock-api-backup"
+mv "$composite_api" "$work/composite-api-backup"
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" "${composite_group[@]}"
+cmp "$work/bundle-preview" "$bundle_api"
+test ! -e "$stock_api"
+test ! -e "$composite_api"
+mv "$work/stock-api-backup" "$stock_api"
+mv "$work/composite-api-backup" "$composite_api"
+rc=0
+"$cli" generate openapi-bundle --project request-sample "${stock_group[@]}" || rc=$?
+test "$rc" -eq 1
+cmp "$work/bundle-preview" "$bundle_api"
+cmp "$work/stock-api-preview" "$stock_api"
+cmp "$work/composite-api-preview" "$composite_api"
+cmp "$endpoint" "$work/original-endpoint"
+cmp "$composite_endpoint" "$work/original-composite-endpoint"
+cmp "$endpoint_core" "$work/original-endpoint-core"
+cmp "$http/routes.d" "$work/original-routes"
+python3 - "$bundle_api" "$stock_api" "$composite_api" <<'PY'
+import json, sys
+from pathlib import Path
+bundle = json.loads(Path(sys.argv[1]).read_text())
+assert bundle["openapi"] == "3.1.0"
+assert set(bundle["paths"]) == {"/endpoint-test/{id}", "/composite-endpoint-test/{id}"}
+assert set(bundle["components"]["schemas"]) == {"ReadStock","ReadCompositeStock","Problem400","Problem403","Problem404","Problem500"}
+assert set(bundle["components"]["responses"]) == {"Problem400","Problem403","Problem404","Problem500"}
+assert "security" not in bundle and "securitySchemes" not in bundle["components"] and "servers" not in bundle
+assert "secret" not in Path(sys.argv[1]).read_text()
+def resolve(value, depth=0):
+    assert depth < 32
+    if isinstance(value, dict):
+        if "$ref" in value:
+            assert set(value) == {"$ref"}
+            prefix, components, section, name = value["$ref"].split("/")
+            assert prefix == "#" and components == "components" and section in {"schemas", "responses"}
+            return resolve(bundle["components"][section][name], depth+1)
+        return {key: resolve(child, depth+1) for key, child in value.items()}
+    if isinstance(value, list):
+        return [resolve(child, depth+1) for child in value]
+    return value
+for filename in sys.argv[2:]:
+    single = json.loads(Path(filename).read_text())
+    path, = single["paths"]
+    op = bundle["paths"][path]["get"]
+    # Shared component references must resolve to the exact single contract.
+    assert resolve(bundle["paths"][path]) == single["paths"][path]
+    assert set(bundle["paths"][path]) == {"get"}
+    assert op["x-uim-requires-trusted-resolver"] is True
+    for status in ("400","403","404","500"):
+        assert op["responses"][status] == {"$ref": "#/components/responses/Problem"+status}
+    assert op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].startswith("#/components/schemas/Read")
+PY
 # Keep the fixture route out of generated production templates.
 python3 - <<'PY'
 from pathlib import Path
@@ -958,14 +1073,23 @@ assert_openapi_response() {
 import json, re, sys
 from pathlib import Path
 doc, route, status, body, raw_headers = sys.argv[1:]
-operation = json.loads(Path(doc).read_text())["paths"][route]["get"]
-response = operation["responses"][status]
+document = json.loads(Path(doc).read_text())
+operation = document["paths"][route]["get"]
+def resolve(value, section):
+    if "$ref" not in value:
+        return value
+    assert set(value) == {"$ref"}
+    prefix = "#/components/" + section + "/"
+    ref = value["$ref"]
+    assert ref.startswith(prefix) and "/" not in ref[len(prefix):]
+    return document["components"][section][ref[len(prefix):]]
+response = resolve(operation["responses"][status], "responses")
 media, content = next(iter(response["content"].items()))
 headers = dict(line.lower().split(": ", 1) for line in Path(raw_headers).read_text().splitlines() if ": " in line)
 assert headers["content-type"].split(";")[0] == media
 for name, header in response["headers"].items():
     assert headers[name.lower()] == header["schema"]["const"]
-schema = content["schema"]
+schema = resolve(content["schema"], "schemas")
 actual = json.loads(Path(body).read_text())
 assert isinstance(actual, dict)
 assert set(actual) == set(schema["required"]) == set(schema["properties"])
@@ -1002,6 +1126,7 @@ PY
         assert_problem "$expected" "$detail"
     fi
     assert_openapi_response "$stock_api" '/endpoint-test/{id}' "$expected"
+    assert_openapi_response "$bundle_api" '/endpoint-test/{id}' "$expected"
 }
 # Same business key, distinct request-scoped test principals and repositories.
 endpoint_result alice '' 000123 200 11
@@ -1091,6 +1216,7 @@ PY
         assert_problem "$expected" "$detail"
     fi
     assert_openapi_response "$composite_api" '/composite-endpoint-test/{id}' "$expected"
+    assert_openapi_response "$bundle_api" '/composite-endpoint-test/{id}' "$expected"
 }
 lot=12345678-1234-1234-1234-123456789abc
 canonical="v1~0001~0~$lot"

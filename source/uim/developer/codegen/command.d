@@ -39,6 +39,10 @@ CommandResult generateCode(string[] args) {
     import uim.developer.codegen.metadata : generateMetadata, metadataUsage;
     if (args.length && args[0] == "metadata") return generateMetadata(args[1 .. $]);
     enum usage = "Usage: uim generate entity <Name> --project <project-slug> --field <name:type> [--field <name:type> ...] [--dry-run]\n";
+    if (args.length && args[0] == "openapi-bundle") {
+        import uim.developer.codegen.openapi : generateOpenApiBundle;
+        return generateOpenApiBundle(args[1 .. $]);
+    }
     if (args.length && args[0] == "openapi") {
         import uim.developer.codegen.openapi : generateOpenApi;
         return generateOpenApi(args[1 .. $]);
@@ -56,7 +60,7 @@ CommandResult generateCode(string[] args) {
     if (args.length >= 2 && args[0] == "schema") return generateSchema(args[1 .. $]);
     if (args.length >= 2 && args[0] == "usecase") return generateUseCase(args[1 .. $]);
     if (args.length >= 2 && args[0] == "repository") return generateRepository(args[1 .. $]);
-    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence|json|read|read-endpoint|openapi> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field> | --keys field,field,...] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate key --project <slug> [--dry-run]\nUsage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field | --keys field,field,...] [--dry-run]\nUsage: uim generate read-endpoint <Name> --project <slug> --field name:type ... --expose field ... [--key field | --keys field,field,...] [--dry-run]\nUsage: uim generate openapi <Name> --project <slug> --field name:type ... --expose field ... --route /api/entity/:id [--key field | --keys field,field,...] [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field | --keys field,field,...] [--unique field] [--dry-run]\n");
+    if (args.length < 2 || args[0] != "entity") return CommandResult(2, "", usage ~ metadataUsage ~ "Model mode: uim generate <entity|repository|usecase|schema|persistence|json|read|read-endpoint|openapi> --model <file> --project <slug> [generator options]\\n" ~ "Usage: uim generate repository <Name> --project <slug> [--key <field> | --keys field,field,...] [--dry-run]\nUsage: uim generate usecase <Name> --project <slug> [--dry-run]\nUsage: uim generate key --project <slug> [--dry-run]\nUsage: uim generate read <Name> --project <slug> --field name:type ... --expose field ... [--key field | --keys field,field,...] [--dry-run]\nUsage: uim generate read-endpoint <Name> --project <slug> --field name:type ... --expose field ... [--key field | --keys field,field,...] [--dry-run]\nUsage: uim generate openapi <Name> --project <slug> --field name:type ... --expose field ... --route /api/entity/:id [--key field | --keys field,field,...] [--dry-run]\nUsage: uim generate openapi-bundle --project <slug> --endpoint <model-file> --route /api/entity/:id --expose field ... [--endpoint ...] [--dry-run]\nUsage: uim generate schema <Name> --project <slug> --database sqlite|postgres --field name:type ... [--key field | --keys field,field,...] [--unique field] [--dry-run]\n");
     EntityModel model;
     model.name = args[1];
     string project;

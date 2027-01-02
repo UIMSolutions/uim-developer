@@ -127,6 +127,10 @@ The shared key runtime accepts `v1~0001~0~12345678-1234-1234-1234-123456789abc` 
 
 `uim generate openapi --model metadata/entity_stockposition.json --project inventory --expose plant --expose quantity --route /api/stock/:id --dry-run` emits a pure OpenAPI 3.1 JSON preview for the planned explicitly registered GET endpoint. Omit `--dry-run` to exclusively create `docs/openapi_stockposition.json` after canonical endpoint preflight. It does not publish or register the route. See [OpenAPI generator](docs/architecture/openapi-generator.md).
 
+## OpenAPI project bundle (0.3.8b)
+
+Generate one project design contract with `uim generate openapi-bundle --project inventory --endpoint metadata/entity_material.json --route /api/materials/:id --expose code --endpoint metadata/entity_stockposition.json --route /api/stock/:id --expose plant --dry-run`. Without preview, all endpoints must exist canonically before creating `docs/openapi.json`. The bundle shares problem components, keeps success projections separate, and rejects duplicate routes and entity names. See [OpenAPI generator](docs/architecture/openapi-generator.md).
+
 ### D source tools
 
 `uim doctor` reports optional dfmt availability without launching it.
