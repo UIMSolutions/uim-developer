@@ -20,3 +20,22 @@ The preview writes only valid JSON to stdout and no files, even outside a genera
 - Existing runtime files remain byte-compatible. No source, manifests, routes or security settings are changed by contract generation. An existing document is never overwritten; review the preview and explicitly replace a stale document in the project as needed.
 
 DMD/LDC CI checks model/manual preview equivalence, canonical prerequisites, exclusive/symlink-safe writes, invalid route and projection rejection, scalar and composite wire schemas, status, media type, exact fields, error constants and headers against loopback requests to the actual generated endpoints. These are targeted contract checks, not a complete external OpenAPI specification validator.
+
+## Project OpenAPI bundle (0.3.8b)
+
+A project can produce a single independent OpenAPI 3.1 document with 1–64 explicitly chosen generated GET endpoints:
+
+```sh
+uim generate openapi-bundle --project inventory \
+  --endpoint metadata/entity_material.json --route /api/materials/:id --expose code --expose description \
+  --endpoint metadata/entity_stockposition.json --route /api/stock/:id --expose plant --expose quantity \
+  --dry-run
+```
+
+Each `--endpoint` starts a group containing one canonical single-entity Foundation EMF model file, one explicit route and an ordered public field allowlist. The project is shared by all groups; no manual field or identity override is allowed. Group order does not change the document. Duplicate/case-conflicting entity names (including generated filenames and operation IDs) or route paths are rejected rather than silently merged. The input importer retains its 1 MiB per-catalog cap, and each group accepts at most 256 public fields.
+
+Omit `--dry-run` to exclusively create `docs/openapi.json` in the existing non-symlink docs directory. All groups must pass the same canonical project, read adapter, key/runtime and endpoint preflight as the individual generator before any file is created. The bundle neither reads nor requires individual OpenAPI documents. It does not import arbitrary OpenAPI JSON, discover routes, resolve external references, modify the route composition or overwrite existing documents.
+
+`components.schemas` contains a separate `Read<Entity>` success projection for each entity and the four fixed status-specific problem schemas. `components.responses` contains the corresponding reusable problem responses with the established media type and headers. GET operations use only local, generated component references. A resolved bundled operation is structurally identical to its single-entity contract, including its typed path key, explicit projection and trusted-resolver requirement.
+
+The result is machine-readable for applications such as uim-studio (raw JSON preview). It is a design document: the caller must explicitly register and verify routes, supply the real application security scheme before publication, and review for infrastructure/proxy route collisions beyond the generated set. No collection or mutation endpoints are advertised or enabled. CI resolves the local references and compares the contracts to the individual documents, then checks real scalar and composite HTTP responses against both. This is targeted contract verification, not full external OpenAPI validation.

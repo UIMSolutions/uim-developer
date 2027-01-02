@@ -370,6 +370,19 @@ reject_composite read-endpoint --model "$composite" --project model-sample --exp
 test ! -e source/project_model_sample/presentation/http/read_stockposition.d
 test ! -e source/project_model_sample/presentation/http/readendpoint_stockposition.d
 cmp "$composite_port" "$work/composite-port"
+# Bundle preview is pure JSON, but publishing still needs an opted-in
+# canonical read endpoint and runtime in the target application.
+"$cli" generate openapi-bundle --project model-sample --endpoint "$composite" --route /api/stock/:id --expose plant --dry-run > "$work/composite-bundle-preview"
+python3 - "$work/composite-bundle-preview" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert set(doc["paths"]) == {"/api/stock/{id}"}
+assert doc["paths"]["/api/stock/{id}"]["get"]["x-uim-requires-trusted-resolver"]
+PY
+rc=0
+"$cli" generate openapi-bundle --project model-sample --endpoint "$composite" --route /api/stock/:id --expose plant || rc=$?
+test "$rc" -eq 1
+test ! -e docs/openapi.json
 
 cat > source/project_model_sample/infrastructure/persistence/composite_identity_test.d <<'DTEST'
 module project_model_sample.infrastructure.persistence.composite_identity_test;
