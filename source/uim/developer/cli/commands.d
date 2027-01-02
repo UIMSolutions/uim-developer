@@ -2,6 +2,7 @@ module uim.developer.cli.commands;
 import uim.developer.cli.registry : Command, CommandResult, CommandRegistry;
 import uim.developer.scaffolding.command : newProject;
 import uim.developer.codegen.command : generateCode;
+import uim.developer.codegen.openapi : openApiCommand;
 import uim.developer.codegen.metadata : modelCommand;
 import uim.developer.mosa.command : mosaCommand;
 import uim.developer.versioning : developerVersion;
@@ -50,6 +51,7 @@ CommandRegistry defaultRegistry() {
     registry.register(Command("new", "Generate a local D project", &newProject));
     registry.register(Command("model", "Preview entities or edit catalog fields with model preview and model edit", &modelCommand));
     registry.register(Command("generate", "Generate domain code in an existing project", &generateCode));
+    registry.register(Command("openapi", "Verify and compare generated read API contracts", &openApiCommand));
     registry.register(Command("mosa", "Inspect MOSA component manifests", &mosaCommand));
     return registry;
 }

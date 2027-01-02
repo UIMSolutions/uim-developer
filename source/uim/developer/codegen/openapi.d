@@ -3,14 +3,16 @@ module uim.developer.codegen.openapi;
 import uim.developer.codegen.read : ReadAdapterSpec, parseReadAdapterArguments, publicReadFields;
 import uim.developer.codegen.readendpoint : isReadRoute, requireExistingReadEndpoint;
 import uim.developer.codegen.problem : ReadProblemSpec, readProblemSpecs;
-import uim.developer.modeling.entity : EntityModel, FieldModel, DataType;
+import uim.developer.modeling.entity : EntityModel, FieldModel, DataType, validIdentifier;
 import uim.developer.scaffolding.plan : PlannedFile, validProjectName;
 import uim.developer.cli.registry : CommandResult;
-import uim.foundation.json.codec : serializeDocument;
+import uim.foundation.json.codec : serializeDocument, parseDocument;
 import uim.foundation.json.schemageneration : generateSchema;
 import uim.foundation.core.datatypes.identifiers.helper : maxIdLength;
 import uim.foundation.strings.lower : lower;
-import std.json : JSONValue;
+import std.json : JSONValue, JSONType;
+import std.algorithm : startsWith, endsWith, sort;
+import std.string : split, strip;
 import std.exception : enforce;
 import std.conv : to;
 
@@ -69,28 +71,34 @@ private KeyPart keyPart(DataType type) {
         default: throw new Exception("Unsupported identity field type");
     }
 }
-private JSONValue pathKeySchema(EntityModel model, string[] keys) {
-    string pattern = keys.length == 1 ? "" : "v1~";
+private JSONValue pathKeySchemaFromTypes(DataType[] types) {
+    string pattern = types.length == 1 ? "" : "v1~";
     size_t bound = pattern.length;
-    string description = keys.length == 1 ? "Decoded path key: " : "Decoded v1 composite path key in model identity order: ";
+    string description = types.length == 1 ? "Decoded path key: " : "Decoded v1 composite path key in model identity order: ";
     // Do not publish unexposed model field names in the document.
-    foreach (i, key; keys) {
-        foreach (field; model.fields) {
-            if (field.name != key) continue;
-            auto part = keyPart(field.type);
-            if (i) {
-                pattern ~= "~";
-                ++bound;
-                description ~= "; ";
-            }
-            pattern ~= part.pattern;
-            bound += part.maxLength;
-            description ~= part.description;
-            break;
+    foreach (i, type; types) {
+        auto part = keyPart(type);
+        if (i) {
+            pattern ~= "~";
+            ++bound;
+            description ~= "; ";
         }
+        pattern ~= part.pattern;
+        bound += part.maxLength;
+        description ~= part.description;
     }
     description ~= ". Runtime codec enforces canonical spelling and exact numeric ranges.";
     return textSchema(pattern, bound, description);
+}
+private JSONValue pathKeySchema(EntityModel model, string[] keys) {
+    DataType[] types;
+    foreach (key; keys)
+        foreach (field; model.fields)
+            if (field.name == key) {
+                types ~= field.type;
+                break;
+            }
+    return pathKeySchemaFromTypes(types);
 }
 private JSONValue objectSchema(JSONValue[string] fields, JSONValue[] required) {
     return JSONValue(["type": JSONValue("object"), "properties": JSONValue(fields),
@@ -142,20 +150,32 @@ private RenderedRead renderReadOperation(string project, EntityModel model, stri
         required ~= JSONValue(field.name);
     }
     auto projection = objectSchema(projected, required);
+    auto operation = readOperationDocument(model.name, pathKeySchema(model, keys), projection, bundled);
+    return RenderedRead(route[0 .. $-3] ~ "{id}", operation, projection);
+}
+
+/// Also used by strict verification, so policy and wire semantics cannot drift.
+private JSONValue readOperationDocument(string entity, JSONValue keySchema, JSONValue projection, bool bundled) {
     JSONValue[string] responses;
     responses["200"] = response("Authorized single record", "application/json",
-        bundled ? componentRef("schemas", readComponent(model.name)) : projection);
+        bundled ? componentRef("schemas", readComponent(entity)) : projection);
     foreach (spec; readProblemSpecs)
         responses[spec.status.to!string] = bundled
             ? componentRef("responses", problemComponent(spec.status))
             : response(spec.title, "application/problem+json", problemSchema(spec));
     auto parameter = JSONValue(["name": JSONValue("id"), "in": JSONValue("path"),
-        "required": JSONValue(true), "schema": pathKeySchema(model, keys)]);
-    auto operation = JSONValue(["operationId": JSONValue("read" ~ model.name),
+        "required": JSONValue(true), "schema": keySchema]);
+    auto operation = JSONValue(["operationId": JSONValue("read" ~ entity),
         "description": JSONValue("Requires explicit route registration, trusted per-request identity and tenant scope, and full-key authorization before lookup. Authentication mechanism is application-specific and must be documented before publishing."),
         "x-uim-requires-trusted-resolver": JSONValue(true), "parameters": JSONValue([parameter]),
         "responses": JSONValue(responses)]);
-    return RenderedRead(route[0 .. $-3] ~ "{id}", operation, projection);
+    return operation;
+}
+
+private JSONValue readInfo(string project, string entity = "") {
+    auto title = project ~ (entity.length ? " " ~ entity : "") ~ " read API";
+    return JSONValue(["title": JSONValue(title), "version": JSONValue("0.1.0"),
+        "description": JSONValue("Generated design contract, not evidence of " ~ (entity.length ? "a deployed or secured route." : "deployed or secured routes."))]);
 }
 
 /// One independent OpenAPI 3.1 document for a planned explicit GET route.
@@ -163,8 +183,7 @@ private RenderedRead renderReadOperation(string project, EntityModel model, stri
 PlannedFile renderReadOpenApi(string project, EntityModel model, string[] keys, string[] exposed, string route) {
     auto read = renderReadOperation(project, model, keys, exposed, route);
     auto document = JSONValue(["openapi": JSONValue("3.1.0"),
-        "info": JSONValue(["title": JSONValue(project ~ " " ~ model.name ~ " read API"),
-            "version": JSONValue("0.1.0"), "description": JSONValue("Generated design contract, not evidence of a deployed or secured route.")]),
+        "info": readInfo(project, model.name),
         "paths": JSONValue([read.path: JSONValue(["get": read.operation])])]);
     return PlannedFile("docs/openapi_" ~ lower(model.name) ~ ".json", serializeDocument(document) ~ "\n");
 }
@@ -201,9 +220,7 @@ package PlannedFile renderOpenApiBundle(string project, ReadAdapterSpec[] endpoi
         sharedResponses[name] = response(problem.title, "application/problem+json", componentRef("schemas", name));
     }
     auto doc = JSONValue(["openapi": JSONValue("3.1.0"),
-        "info": JSONValue(["title": JSONValue(project ~ " read API"),
-            "version": JSONValue("0.1.0"),
-            "description": JSONValue("Generated design contract, not evidence of deployed or secured routes.")]),
+        "info": readInfo(project),
         "paths": JSONValue(paths),
         "components": JSONValue(["schemas": JSONValue(schemas), "responses": JSONValue(sharedResponses)])]);
     return PlannedFile("docs/openapi.json", serializeDocument(doc) ~ "\n");
@@ -424,4 +441,324 @@ unittest {
     string[] excessive = ["--project","sample"];
     foreach (i; 0 .. 65) excessive ~= ["--endpoint", "missing", "--route", "/api/stock/:id", "--expose", "id"];
     assert(generateOpenApiBundle(excessive).exitCode == 2);
+}
+
+// Strict offline verification of the generated single/bundle read profile.
+private enum maxContractBytes = 8 * 1024 * 1024;
+private enum contractProfile = "uim-read-openapi-0.1";
+private enum keyTypes = [DataType.string_, DataType.int_, DataType.uint_,
+    DataType.long_, DataType.ulong_, DataType.uuid];
+private enum fieldTypes = [DataType.string_, DataType.bool_, DataType.int_,
+    DataType.uint_, DataType.long_, DataType.ulong_, DataType.float_,
+    DataType.double_, DataType.uuid, DataType.date];
+
+private struct VerifiedOperation {
+    string entity;
+    string key;
+    string projection;
+}
+private struct VerifiedContract {
+    string project;
+    VerifiedOperation[string] operations;
+}
+private struct ContractCheck {
+    VerifiedContract contract;
+    string errorCode;
+}
+
+/// Identify the ordered key types from the generated description and rebuild
+/// the entire key schema, including the actual codec's syntax and bounds.
+private JSONValue canonicalKey(JSONValue schema) {
+    enum scalarPrefix = "Decoded path key: ";
+    enum compositePrefix = "Decoded v1 composite path key in model identity order: ";
+    enum suffix = ". Runtime codec enforces canonical spelling and exact numeric ranges.";
+    auto description = schema["description"].str;
+    enforce(description.length <= 2048 && description.endsWith(suffix));
+    bool composite = description.startsWith(compositePrefix);
+    auto prefix = composite ? compositePrefix : scalarPrefix;
+    enforce(description.startsWith(prefix) && description.length >= prefix.length + suffix.length);
+    auto parts = description[prefix.length .. $-suffix.length].split("; ");
+    enforce(composite ? parts.length >= 2 && parts.length <= 8 : parts.length == 1);
+    DataType[] types;
+    foreach (part; parts) {
+        bool found;
+        foreach (kind; keyTypes) {
+            if (part != keyPart(kind).description) continue;
+            types ~= kind;
+            found = true;
+            break;
+        }
+        enforce(found);
+    }
+    return pathKeySchemaFromTypes(types);
+}
+
+/// Accept precisely the supported wire schemas and a closed, explicitly
+/// required projection. Required-array order is irrelevant when comparing.
+private JSONValue canonicalProjection(JSONValue schema, string entity, out string normalized) {
+    auto required = schema["required"].array;
+    auto fields = schema["properties"].object;
+    enforce(required.length >= 1 && required.length <= 256 && fields.length == required.length);
+    JSONValue[string] properties;
+    string[] names;
+    foreach (item; required) {
+        auto name = item.str;
+        enforce(validIdentifier(name) && name != entity && (name in properties) is null && (name in fields) !is null);
+        bool found;
+        auto actual = serializeDocument(fields[name]);
+        foreach (kind; fieldTypes) {
+            auto expected = publicFieldSchema(kind);
+            if (actual != serializeDocument(expected)) continue;
+            properties[name] = expected;
+            found = true;
+            break;
+        }
+        enforce(found);
+        names ~= name;
+    }
+    sort(names);
+    JSONValue[] sortedRequired;
+    foreach (name; names) sortedRequired ~= JSONValue(name);
+    normalized = serializeDocument(objectSchema(properties, sortedRequired));
+    return objectSchema(properties, required);
+}
+
+/// Rebuild the entire profile using the generator. No recursive reference
+/// resolution, external resources or unknown schema/security features.
+private VerifiedContract reconstructContract(JSONValue root, string canonical) {
+    auto paths = root["paths"].object;
+    bool bundled = ("components" in root.object) !is null;
+    enforce(paths.length >= 1 && paths.length <= (bundled ? 64 : 1));
+    auto title = root["info"]["title"].str;
+    enforce(title.length <= 256);
+    auto titleParts = title.split(" ");
+    enforce(titleParts.length == (bundled ? 3 : 4) && validProjectName(titleParts[0]));
+    VerifiedContract result;
+    result.project = titleParts[0];
+    string singleEntity;
+    bool[string] seenEntities, seenRoutes;
+    JSONValue[string] expectedPaths, schemas, commonResponses;
+
+    foreach (path, entry; paths) {
+        enforce(path.length >= 4 && path.endsWith("{id}") &&
+            isReadRoute(path[0 .. $-4] ~ ":id"));
+        auto op = entry["get"];
+        auto operationId = op["operationId"].str;
+        enforce(operationId.length > 4 && operationId.startsWith("read"));
+        auto entity = operationId[4 .. $];
+        enforce(validIdentifier(entity) && entity[0] >= 'A' && entity[0] <= 'Z');
+        auto entityKey = lower(entity);
+        auto routeKey = lower(path);
+        enforce((entityKey in seenEntities) is null && (routeKey in seenRoutes) is null);
+        seenEntities[entityKey] = seenRoutes[routeKey] = true;
+        if (!bundled) singleEntity = entity;
+        auto params = op["parameters"].array;
+        enforce(params.length == 1);
+        auto keySchema = canonicalKey(params[0]["schema"]);
+        auto sourceProjection = bundled
+            ? root["components"]["schemas"][readComponent(entity)]
+            : op["responses"]["200"]["content"]["application/json"]["schema"];
+        string projectionFingerprint;
+        auto projection = canonicalProjection(sourceProjection, entity, projectionFingerprint);
+        if (bundled) schemas[readComponent(entity)] = projection;
+        expectedPaths[path] = JSONValue(["get": readOperationDocument(entity, keySchema, projection, bundled)]);
+        result.operations[path] = VerifiedOperation(entity, serializeDocument(keySchema), projectionFingerprint);
+    }
+    auto expected = JSONValue(["openapi": JSONValue("3.1.0"),
+        "info": readInfo(result.project, singleEntity), "paths": JSONValue(expectedPaths)]);
+    if (bundled) {
+        foreach (spec; readProblemSpecs) {
+            auto name = problemComponent(spec.status);
+            schemas[name] = problemSchema(spec);
+            commonResponses[name] = response(spec.title, "application/problem+json", componentRef("schemas", name));
+        }
+        expected["components"] = JSONValue(["schemas": JSONValue(schemas), "responses": JSONValue(commonResponses)]);
+    }
+    enforce(serializeDocument(expected) == canonical);
+    return result;
+}
+
+private ContractCheck inspectDocument(string document) {
+    JSONValue root;
+    if (document.length > maxContractBytes)
+        return ContractCheck(VerifiedContract.init, "input_limit");
+    try {
+        root = parseDocument(document, maxContractBytes, 32);
+    } catch (Exception) {
+        return ContractCheck(VerifiedContract.init, "invalid_json");
+    }
+    try {
+        auto canonical = serializeDocument(root);
+        // Foundation 0.3.0's DOM does not guarantee duplicate-key rejection.
+        // Accept generator bytes only (optional surrounding whitespace).
+        if (document.strip != canonical)
+            return ContractCheck(VerifiedContract.init, "noncanonical_json");
+        return ContractCheck(reconstructContract(root, canonical), "");
+    } catch (Exception) {
+        return ContractCheck(VerifiedContract.init, "unsupported_profile");
+    }
+}
+
+private ContractCheck inspectContractFile(string path) {
+    import std.file : exists, isFile, isSymlink;
+    import std.stdio : File;
+    try {
+        enforce(exists(path) && isFile(path) && !isSymlink(path));
+        auto file = File(path, "rb");
+        auto data = file.rawRead(new ubyte[maxContractBytes + 1]);
+        if (data.length > maxContractBytes)
+            return ContractCheck(VerifiedContract.init, "input_limit");
+        return inspectDocument(cast(string)data.idup);
+    } catch (Exception) {
+        return ContractCheck(VerifiedContract.init, "input_unreadable");
+    }
+}
+
+private JSONValue inputIssue(string side, string code) {
+    // Never echo local paths, raw JSON, parser or OS diagnostics.
+    return JSONValue(["input": JSONValue(side), "code": JSONValue(code)]);
+}
+
+private JSONValue contractChange(string path, string code, bool incompatible) {
+    return JSONValue(["path": JSONValue(path), "code": JSONValue(code),
+        "incompatible": JSONValue(incompatible)]);
+}
+
+private CommandResult verifyReport(ContractCheck checked) {
+    bool valid = !checked.errorCode.length;
+    JSONValue[] issues;
+    if (!valid) issues ~= inputIssue("document", checked.errorCode);
+    auto report = JSONValue(["profile": JSONValue(contractProfile), "valid": JSONValue(valid),
+        "operations": JSONValue(checked.contract.operations.length), "issues": JSONValue(issues)]);
+    return CommandResult(valid ? 0 : 2, serializeDocument(report) ~ "\n", "");
+}
+
+private CommandResult compareReport(ContractCheck baseline, ContractCheck candidate) {
+    JSONValue[] issues, changes;
+    if (baseline.errorCode.length) issues ~= inputIssue("baseline", baseline.errorCode);
+    if (candidate.errorCode.length) issues ~= inputIssue("candidate", candidate.errorCode);
+    bool valid = issues.length == 0;
+    bool compatible = true;
+    if (valid) {
+        if (baseline.contract.project != candidate.contract.project) {
+            changes ~= contractChange("", "project_changed", true);
+            compatible = false;
+        }
+        auto oldPaths = baseline.contract.operations.keys;
+        sort(oldPaths);
+        foreach (path; oldPaths) {
+            auto oldOp = baseline.contract.operations[path];
+            auto newOp = path in candidate.contract.operations;
+            if (newOp is null) {
+                changes ~= contractChange(path, "route_removed", true);
+                compatible = false;
+                continue;
+            }
+            if (oldOp.entity != newOp.entity) {
+                changes ~= contractChange(path, "operation_id_changed", true);
+                compatible = false;
+            }
+            if (oldOp.key != newOp.key) {
+                changes ~= contractChange(path, "path_key_changed", true);
+                compatible = false;
+            }
+            if (oldOp.projection != newOp.projection) {
+                changes ~= contractChange(path, "projection_changed", true);
+                compatible = false;
+            }
+        }
+        auto newPaths = candidate.contract.operations.keys;
+        sort(newPaths);
+        foreach (path; newPaths)
+            if ((path in baseline.contract.operations) is null)
+                changes ~= contractChange(path, "route_added", false);
+    }
+    auto report = JSONValue(["profile": JSONValue(contractProfile), "valid": JSONValue(valid),
+        "compatible": valid ? JSONValue(compatible) : JSONValue(null),
+        "issues": JSONValue(issues), "changes": JSONValue(changes)]);
+    return CommandResult(!valid ? 2 : compatible ? 0 : 1, serializeDocument(report) ~ "\n", "");
+}
+
+/// Offline, read-only CLI with stable JSON and distinct invalid/breaking exit codes.
+CommandResult openApiCommand(string[] args) {
+    if (args.length == 2 && args[0] == "verify") return verifyReport(inspectContractFile(args[1]));
+    if (args.length == 3 && args[0] == "compare") return compareReport(inspectContractFile(args[1]), inspectContractFile(args[2]));
+    return CommandResult(2, "", "Usage: uim openapi verify <file> | uim openapi compare <baseline> <candidate>\n");
+}
+
+unittest {
+    import std.array : replace;
+    ReadAdapterSpec a, b;
+    a.project = b.project = "inventory";
+    a.model = EntityModel("Stock", [FieldModel("id", DataType.string_), FieldModel("quantity", DataType.long_)]);
+    a.keys = ["id"];
+    a.exposed = ["id", "quantity"];
+    a.route = "/api/stock/:id";
+    b.model = EntityModel("Position", [FieldModel("plant", DataType.string_), FieldModel("lot", DataType.uuid)]);
+    b.keys = ["plant","lot"];
+    b.exposed = ["plant"];
+    b.route = "/api/position/:id";
+    auto single = renderReadOpenApi(a.project, a.model, a.keys, a.exposed, a.route).content;
+    auto bundle = renderOpenApiBundle(a.project, [a,b]).content;
+    auto one = inspectDocument(single);
+    auto two = inspectDocument(bundle);
+    assert(one.errorCode == "" && two.errorCode == "");
+    assert(verifyReport(two).exitCode == 0);
+    assert(compareReport(one,two).exitCode == 0);
+    auto report = parseDocument(compareReport(one,two).output);
+    assert(report["compatible"].boolean && report["changes"].array.length == 1);
+    assert(report["changes"][0]["code"].str == "route_added");
+    assert(compareReport(two,one).exitCode == 1);
+    assert(parseDocument(compareReport(two,one).output)["changes"][0]["code"].str == "route_removed");
+    auto reordered = renderReadOpenApi(a.project, a.model, a.keys, ["quantity","id"], a.route).content;
+    assert(compareReport(one,inspectDocument(reordered)).exitCode == 0);
+    auto changed = a;
+    changed.model.fields = a.model.fields.dup;
+    changed.model.fields[0].type = DataType.uuid;
+    auto altered = inspectDocument(renderReadOpenApi(a.project, changed.model, a.keys, a.exposed, a.route).content);
+    assert(altered.errorCode == "" && compareReport(one,altered).exitCode == 1);
+    auto changes = parseDocument(compareReport(one,altered).output)["changes"].array;
+    assert(changes.length == 2 && changes[0]["code"].str == "path_key_changed" &&
+        changes[1]["code"].str == "projection_changed");
+    JSONValue[string] mutations;
+    auto wrongVersion = parseDocument(single);
+    wrongVersion["openapi"] = JSONValue("3.0.0");
+    mutations["version"] = wrongVersion;
+    auto wrongResolver = parseDocument(single);
+    wrongResolver["paths"]["/api/stock/{id}"]["get"]["x-uim-requires-trusted-resolver"] = JSONValue(false);
+    mutations["resolver"] = wrongResolver;
+    foreach (target; ["https://example.invalid/schema", "#/components/schemas/Absent",
+        "#/components/responses/Problem400"]) {
+        auto wrongRef = parseDocument(bundle);
+        wrongRef["paths"]["/api/stock/{id}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"] = JSONValue(target);
+        mutations[target] = wrongRef;
+    }
+    auto wrongStatus = parseDocument(bundle);
+    wrongStatus["paths"]["/api/stock/{id}"]["get"]["responses"]["400"]["$ref"] =
+        JSONValue("#/components/responses/Problem403");
+    mutations["status"] = wrongStatus;
+    auto wrongMethod = parseDocument(single);
+    auto entry = wrongMethod["paths"]["/api/stock/{id}"];
+    wrongMethod["paths"]["/api/stock/{id}"] = JSONValue(["post": entry["get"]]);
+    mutations["method"] = wrongMethod;
+    auto wrongHeader = parseDocument(single);
+    wrongHeader["paths"]["/api/stock/{id}"]["get"]["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"] = JSONValue("public");
+    mutations["header"] = wrongHeader;
+    auto wrongParam = parseDocument(single);
+    wrongParam["paths"]["/api/stock/{id}"]["get"]["parameters"][0]["required"] = JSONValue(false);
+    mutations["parameter"] = wrongParam;
+    auto duplicateKey = single.replace("\"openapi\":", "\"openapi\":\"3.1.0\",\"openapi\":");
+    assert(duplicateKey != single && inspectDocument(duplicateKey).errorCode.length);
+    assert(inspectDocument("{}").errorCode.length);
+    foreach (label, mutation; mutations) {
+        auto bad = serializeDocument(mutation);
+        assert(bad != single.strip && bad != bundle.strip, label);
+        auto invalid = inspectDocument(bad);
+        assert(invalid.errorCode.length && verifyReport(invalid).exitCode == 2, label);
+        auto comparison = compareReport(one,invalid);
+        assert(comparison.exitCode == 2 && parseDocument(comparison.output)["compatible"].type == JSONType.null_);
+    }
+    assert(inspectDocument(" " ~ single ~ "\n").errorCode == "");
+    assert(inspectDocument("{" ~ single).errorCode == "invalid_json");
+    assert(openApiCommand(["compare", "missing"]).exitCode == 2);
 }
