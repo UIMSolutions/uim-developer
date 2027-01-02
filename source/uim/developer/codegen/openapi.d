@@ -397,12 +397,12 @@ unittest {
         foreach (status; ["400","403","404","500"]) {
             auto name = "Problem" ~ status;
             assert(combined["responses"][status]["$ref"].str == "#/components/responses/" ~ name);
-            auto shared = doc["components"]["responses"][name];
-            assert(shared["content"]["application/problem+json"]["schema"]["$ref"].str ==
+            auto commonResponse = doc["components"]["responses"][name];
+            assert(commonResponse["content"]["application/problem+json"]["schema"]["$ref"].str ==
                 "#/components/schemas/" ~ name);
             assert(doc["components"]["schemas"][name] ==
                 one["responses"][status]["content"]["application/problem+json"]["schema"]);
-            assert(shared["headers"] == one["responses"][status]["headers"]);
+            assert(commonResponse["headers"] == one["responses"][status]["headers"]);
         }
     }
     assertThrown(renderOpenApiBundle("inventory", []));
